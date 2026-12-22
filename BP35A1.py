@@ -441,6 +441,11 @@ class BP35A1:
         start = utime.time()
         while utime.time() - start < self.timeout:
             ln = self.readln()
+
+            # module reports the request was not delivered, so no reply is coming
+            if ln.startswith('EVENT 21') and ln.decode().strip().endswith(' 01'):
+                raise Exception('BP35A1 send failed (EVENT 21 01).')
+
             if not ln.startswith('ERXUDP'):
                 continue
 

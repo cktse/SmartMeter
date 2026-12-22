@@ -133,11 +133,13 @@ Each test builds a fresh driver, so the first request carries the transaction ID
 | Property the driver does not parse (`E0`, `D7`, `97`, `98`) | Negative | Warning, raw frame returned |
 | Error response from the meter (service code `52`) | Negative | Exception naming the service code and property |
 | Frame from the node profile, not the meter object (`D5`) | Negative | Ignored |
-| Send reported as failed (`EVENT 21 … 01`) | Negative | Exception after 60 simulated seconds. This is the baseline the fail-fast change will alter |
+| Send reported as failed (`EVENT 21 … 01`), for a read and for a write | Negative | Exception naming the failed send, raised at once. Until 2026-12-22 the driver waited the full 60 s here, and this row was the baseline the fix altered |
+| Failed send followed by a notification | Negative | Same exception. The notification does not rescue the request |
+| `EVENT 21 … 02` after a request | Positive | Not treated as a failure. Only status `01` is |
 | No reply at all | Negative | Exception after 60 simulated seconds |
 | Notification carrying `EA` arrives during an `EA` read | Positive | Not taken for the reply |
 | Reply carries a different transaction ID | Negative | Warning, value still returned. Current behaviour, and the reason an immediate retry is not safe yet |
-| Request after a timeout | Positive | Succeeds |
+| Request after a failed send, and after a timeout | Positive | Succeeds. Lines left unread by the failure are drained first |
 
 ## 7. Log analyser
 
@@ -178,6 +180,20 @@ Baseline figures for the fail-fast change, from `smm.log.20261222` (261 minutes)
 | T3 | Log analyser and its test | `utils/loganalyze.py`, `tests/` | The report on `smm.log.20261222` reproduces the figures found by hand: 106 timeouts, all after a failed send, 149 slow cycles. Done 2026-12-22: 8 analyser tests, 1 baseline, 36 tests in total |
 
 T1 to T3 are increment 1 of both `spec-ota-config.md` and `spec-history-cache.md`. The first change to device code follows T3.
+
+### 8.1 First device change: fail fast on a failed send
+
+Done in `BP35A1.py` on 2026-12-22, tests first: three tests were changed to expect the new behaviour, failed against the old driver, and pass with the fix (40 tests in total). No baseline file changed.
+
+Still to do on the device: run it, capture the log, and compare the analyser's report with the figures in section 7. Expected:
+
+| Measure | Before (2026-12-22) | Expected after |
+|---|---|---|
+| Timeouts | 106 in 261 min | Close to none |
+| "send failed" errors | 0, hidden behind the timeouts | About 4.7% of requests |
+| Time spent waiting | 40% of the run | Close to none |
+| Fast cycles run | 907 of 1,570 scheduled | Close to all |
+| Slow cycles run | 149 of 262 scheduled | Close to all |
 
 ## 9. Not built
 
