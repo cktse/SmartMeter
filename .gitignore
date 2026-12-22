@@ -1,3 +1,5 @@
 .DS_Store
 .Obsidian
 SmartMeter.json
+smm.log*
+__pycache__/
