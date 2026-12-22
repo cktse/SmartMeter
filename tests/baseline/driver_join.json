@@ -1,0 +1,13 @@
+{
+  "ipv6_addr": "FE80:0000:0000:0000:021C:6400:6014:21A3",
+  "manufacturer_code": "000016",
+  "open": [
+    "2F",
+    "21A3",
+    "001C6400601421A3",
+    "6D"
+  ],
+  "power_coefficient": 1,
+  "power_unit": 0.1,
+  "production_number": "F24G366505"
+}

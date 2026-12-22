@@ -1,0 +1,219 @@
+"""BP35A1.py driver: frame parsing, request and reply sequencing, and the join sequence.
+
+Every test talks to the scripted UART in tests/shim/machine.py. The frames were recorded from a real meter.
+"""
+import json
+import os
+import unittest
+
+import machine
+import utime
+
+import baseline
+import BP35A1
+
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+
+with open(os.path.join(DATA, 'frames.json'), encoding='utf-8') as f:
+    FRAMES = json.load(f)        # property code -> recorded reply line
+with open(os.path.join(DATA, 'exchanges.json'), encoding='utf-8') as f:
+    RECORDED = json.load(f)      # recorded lines and the recorded join conversation
+
+ADDR = 'FE80:0000:0000:0000:021C:6400:6014:21A3'    # the meter, as in the recorded frames
+SENT_OK = 'EVENT 21 %s 00' % ADDR
+SENT_FAILED = 'EVENT 21 %s 01' % ADDR
+CALENDAR_2026 = [3, 5, 3, 4, 6, 7, 4, 6, 4, 3, 5, 4, 3]
+
+
+def with_tid(line, tid):
+    """A recorded reply line with its transaction ID replaced."""
+    fields = line.split(' ')
+    fields[8] = fields[8][:4] + '%04X' % tid + fields[8][8:]
+    return ' '.join(fields)
+
+
+def request(epc, tid, value=None):
+    """The ECHONET Lite frame the driver is expected to send: a read, or a write when value is given."""
+    service, tail = (b'\x62', b'\x00') if value is None else (b'\x61', bytes([1, value]))
+    return (b'\x10\x81' + bytes([tid >> 8, tid & 0xFF]) + b'\x05\xFF\x01' + b'\x02\x88\x01'
+            + service + b'\x01' + bytes([int(epc, 16)]) + tail)
+
+
+def exchange(epc, tid, lines, value=None):
+    """Script steps for one request: the SKSENDTO header, then the frame, which releases the lines."""
+    frame = request(epc, tid, value)
+    return [('SKSENDTO 1 %s 0E1A 1 %04X ' % (ADDR, len(frame)), []), (frame, lines)]
+
+
+def delivered(epc, tid, *replies, value=None):
+    return exchange(epc, tid, ['', SENT_OK, 'OK'] + list(replies), value)
+
+
+def joined_driver():
+    """A driver in the state it has after a successful join to this meter."""
+    utime.set_clock(2026, 12, 22, 9, 40)
+    d = BP35A1.BP35A1('TESTID', 'TESTPASSWORD', 60, list(CALENDAR_2026))
+    d.ipv6_addr = ADDR
+    d.power_coefficient = 1
+    d.power_unit = 0.1
+    return d
+
+
+class ParsingTest(unittest.TestCase):
+
+    def test_each_parsed_property(self):
+        result = {}
+        for epc in ('D3', 'E1', 'E2', 'E7', 'E8', 'EA', '8A', '8D'):
+            d = joined_driver()
+            reply = RECORDED['e1_reply'] if epc == 'E1' else FRAMES[epc]
+            machine.UART.expect(delivered(epc, 1, with_tid(reply, 1)))
+            result[epc] = d.read_property(epc)
+            self.assertTrue(machine.UART.finished(), epc)
+
+        d = joined_driver()
+        machine.UART.expect(delivered('E5', 1, with_tid(RECORDED['e5_write_reply'], 1), value=19))
+        result['E5 write'] = d.write_property('E5', 19)
+        self.assertTrue(machine.UART.finished())
+
+        baseline.check(self, 'driver_parse', result)
+
+    def test_property_the_driver_does_not_parse(self):
+        result = {}
+        for epc in ('E0', 'D7', '97', '98'):
+            d = joined_driver()
+            machine.UART.expect(delivered(epc, 1, FRAMES[epc]))
+            with self.assertLogs('BP35A1', 'WARNING') as logs:
+                result[epc] = d.read_property(epc)
+            self.assertIn('Unhandled response', logs.output[0])
+        # the raw frame is handed back as it arrived
+        self.assertEqual(result['E0'], FRAMES['E0'].split(' ')[8])
+        baseline.check(self, 'driver_unparsed', result)
+
+    def test_error_response_from_meter(self):
+        for epc in ('83', '9C'):
+            d = joined_driver()
+            machine.UART.expect(delivered(epc, 1, FRAMES[epc]))
+            with self.assertRaises(Exception) as caught:
+                d.read_property(epc)
+            self.assertEqual(str(caught.exception), 'Meter returned ESV:52 for EPC:%s' % epc)
+
+
+class SequencingTest(unittest.TestCase):
+
+    def test_monthly_power(self):
+        # the three requests the app makes every 60 s, with the replies recorded on 2026-12-22 at 09:14
+        d = joined_driver()
+        machine.UART.expect(
+            delivered('E5', 1, with_tid(RECORDED['e5_write_reply'], 1), value=19)
+            + delivered('E2', 2, with_tid(RECORDED['e2_day19_reply'], 2))
+            + delivered('EA', 3, with_tid(RECORDED['ea_0900_reply'], 3)))
+        result = d.monthly_power()
+        self.assertTrue(machine.UART.finished())
+
+        collect, monthly, cumulative = result
+        self.assertEqual(collect, '2026-12-03 00:00:00')
+        self.assertAlmostEqual(cumulative, 10271.3, places=6)     # as logged by the device
+        self.assertAlmostEqual(monthly, 300.5, places=6)          # as published by the device
+        baseline.check(self, 'driver_monthly_power', result)
+
+    def test_notification_before_reply(self):
+        d = joined_driver()
+        machine.UART.expect(delivered('E8', 1, RECORDED['notification'], FRAMES['E8']))
+        with self.assertLogs('BP35A1', 'WARNING') as logs:
+            result = d.instantaneous_amperage()
+        self.assertEqual(result, ('2026-12-22 09:40:01', 3.0, 5.0))
+        self.assertIn('Discarding EPC:EA (want EPC:E8)', logs.output[0])
+        self.assertTrue(machine.UART.finished())
+
+    def test_notification_for_the_property_being_read(self):
+        # the half-hourly push carries EA, and must not be taken for the reply to an EA read
+        d = joined_driver()
+        machine.UART.expect(delivered('EA', 1, RECORDED['notification'], with_tid(RECORDED['ea_0900_reply'], 1)))
+        created, power = d.total_power()
+        self.assertEqual(created, '2026-12-22 09:00:00')
+        self.assertAlmostEqual(power, 10271.3, places=6)
+        self.assertTrue(machine.UART.finished())
+
+    def test_reply_for_another_property_before_reply(self):
+        d = joined_driver()
+        machine.UART.expect(delivered('E7', 1, FRAMES['E8'], FRAMES['E7']))
+        with self.assertLogs('BP35A1', 'WARNING') as logs:
+            result = d.instantaneous_power()
+        self.assertEqual(result, ('2026-12-22 09:40:01', 632))
+        self.assertIn('Discarding EPC:E8 (want EPC:E7)', logs.output[0])
+
+    def test_frame_from_node_profile_is_ignored(self):
+        # D5 comes from the meter's node profile object, not from the meter object
+        d = joined_driver()
+        machine.UART.expect(delivered('E7', 1, FRAMES['D5'], FRAMES['E7']))
+        with self.assertNoLogs('BP35A1', 'WARNING'):
+            result = d.instantaneous_power()
+        self.assertEqual(result, ('2026-12-22 09:40:01', 632))
+
+    def test_reply_with_another_transaction_id_is_accepted(self):
+        # current behaviour: a mismatch is logged and the value is still returned
+        d = joined_driver()
+        machine.UART.expect(delivered('E7', 1, with_tid(FRAMES['E7'], 9)))
+        with self.assertLogs('BP35A1', 'WARNING') as logs:
+            result = d.instantaneous_power()
+        self.assertEqual(result, ('2026-12-22 09:40:01', 632))
+        self.assertIn('TID:0009 (want TID:0001)', logs.output[0])
+
+    def test_send_reported_as_failed_waits_for_timeout(self):
+        # current behaviour, and the baseline the fail-fast change will alter:
+        # the module says the request was not delivered, and the driver still waits the full timeout
+        d = joined_driver()
+        machine.UART.expect(exchange('E7', 1, ['', SENT_FAILED, 'OK']))
+        started = utime.time()
+        with self.assertRaises(Exception) as caught:
+            d.instantaneous_power()
+        self.assertEqual(str(caught.exception), 'BP35A1.readln() timeout.')
+        self.assertEqual(utime.time() - started, 61)     # 1 s draining before the send, then the 60 s timeout
+
+    def test_no_reply_waits_for_timeout(self):
+        d = joined_driver()
+        machine.UART.expect(delivered('E7', 1))
+        started = utime.time()
+        with self.assertRaises(Exception) as caught:
+            d.instantaneous_power()
+        self.assertEqual(str(caught.exception), 'BP35A1.readln() timeout.')
+        self.assertEqual(utime.time() - started, 61)
+
+    def test_request_after_a_timeout_succeeds(self):
+        d = joined_driver()
+        machine.UART.expect(exchange('E7', 1, ['', SENT_FAILED, 'OK'])
+                            + delivered('E7', 2, with_tid(FRAMES['E7'], 2)))
+        with self.assertRaises(Exception):
+            d.instantaneous_power()
+        self.assertEqual(d.instantaneous_power()[1], 632)
+        self.assertTrue(machine.UART.finished())
+
+
+class JoinTest(unittest.TestCase):
+
+    def test_join_replayed_from_log(self):
+        # the whole conversation from SKRESET to the fourth property read, as recorded on 2026-12-22.
+        # It includes EVENT 21 with status 02 straight after SKJOIN, which is normal during a join.
+        utime.set_clock(2026, 12, 22, 9, 13)
+        d = BP35A1.BP35A1('TESTID', 'TESTPASSWORD', 60, list(CALENDAR_2026))
+        steps = [('\r\n', [])]       # flush() before the first command
+        for command, lines in RECORDED['join']:
+            steps.append((bytes.fromhex(command[4:]) if command.startswith('hex:') else command, lines))
+        machine.UART.expect(steps)
+
+        result = {'open': d.open(),
+                  'ipv6_addr': d.ipv6_addr,
+                  'power_coefficient': d.power_coefficient,
+                  'power_unit': d.power_unit,
+                  'manufacturer_code': d.manufacturer_code,
+                  'production_number': d.production_number}
+        self.assertTrue(machine.UART.finished())
+        self.assertEqual(result['open'], ('2F', '21A3', '001C6400601421A3', '6D'))
+        # the driver passes on the credentials it was given
+        self.assertIn(b'SKSETPWD C TESTPASSWORD\r\n', machine.UART.sent)
+        self.assertIn(b'SKSETRBID TESTID\r\n', machine.UART.sent)
+        baseline.check(self, 'driver_join', result)
+
+
+if __name__ == '__main__':
+    unittest.main()

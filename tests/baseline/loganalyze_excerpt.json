@@ -1,0 +1,158 @@
+{
+  "app": {
+    "mqtt_failures": 0,
+    "ntp_failures": 1,
+    "publishes": {
+      "cumulative_energy": 3,
+      "current_r": 5,
+      "current_t": 5,
+      "monthly_charge": 3,
+      "monthly_energy": 3,
+      "power": 5
+    },
+    "wifi_checks": 11,
+    "wifi_not_connected": 2
+  },
+  "cycles": {
+    "fast": {
+      "interval_seconds": 10,
+      "property": "E8",
+      "run": 11,
+      "scheduled": 1570
+    },
+    "hourly_run": 2,
+    "slow": {
+      "interval_seconds": 60,
+      "property": "E5",
+      "run": 2,
+      "scheduled": 262
+    }
+  },
+  "log": {
+    "garbled_frames": 1,
+    "lines": 412,
+    "unparsed_lines": 3
+  },
+  "meter": {
+    "distinct_half_hourly_values": 2,
+    "distinct_history_payloads": 1,
+    "history_replies": 1,
+    "notifications": 2
+  },
+  "problems": {
+    "ERROR BP35A1.readln() timeout.": 4,
+    "WARNING Discarding EPC:EA (want EPC:E5) TID:xxxx ESV:73": 1,
+    "WARNING NTP re-sync failed: [Errno 116] ETIMEDOUT": 1
+  },
+  "requests": {
+    "by_property": {
+      "8A read": {
+        "count": 1,
+        "replied": 1,
+        "send failed": 0,
+        "sent": 1,
+        "timed out": 0,
+        "unclear": 0
+      },
+      "8D read": {
+        "count": 1,
+        "replied": 1,
+        "send failed": 0,
+        "sent": 1,
+        "timed out": 0,
+        "unclear": 0
+      },
+      "D3 read": {
+        "count": 1,
+        "replied": 1,
+        "send failed": 0,
+        "sent": 1,
+        "timed out": 0,
+        "unclear": 0
+      },
+      "E1 read": {
+        "count": 1,
+        "replied": 1,
+        "send failed": 0,
+        "sent": 1,
+        "timed out": 0,
+        "unclear": 0
+      },
+      "E2 read": {
+        "count": 2,
+        "replied": 2,
+        "send failed": 0,
+        "sent": 2,
+        "timed out": 0,
+        "unclear": 0
+      },
+      "E5 write": {
+        "count": 2,
+        "replied": 1,
+        "send failed": 1,
+        "sent": 1,
+        "timed out": 1,
+        "unclear": 0
+      },
+      "E7 read": {
+        "count": 6,
+        "replied": 4,
+        "send failed": 1,
+        "sent": 5,
+        "timed out": 1,
+        "unclear": 1
+      },
+      "E8 read": {
+        "count": 11,
+        "replied": 8,
+        "send failed": 2,
+        "sent": 8,
+        "timed out": 2,
+        "unclear": 1
+      },
+      "EA read": {
+        "count": 2,
+        "replied": 1,
+        "send failed": 0,
+        "sent": 2,
+        "timed out": 0,
+        "unclear": 1
+      }
+    },
+    "total": 27
+  },
+  "run": {
+    "boots": 1,
+    "first_reading": "2026-12-22 09:14:01",
+    "joins": 1,
+    "last_reading": "2026-12-22 13:35:33",
+    "span_seconds": 15692
+  },
+  "send_status": {
+    "request": {
+      "00": 22,
+      "01": 4
+    },
+    "skJoin": {
+      "00": 4,
+      "02": 1
+    }
+  },
+  "sequences": {
+    "(nothing logged)": 1,
+    "drained notification > sent > reply": 1,
+    "send failed > notification > timeout": 1,
+    "send failed > timeout": 3,
+    "sent": 1,
+    "sent > garbled frame": 1,
+    "sent > node profile frame > reply": 1,
+    "sent > reply": 18
+  },
+  "timeouts": {
+    "after_failed_send": 4,
+    "count": 4,
+    "other": 0,
+    "seconds_waited": 240,
+    "share_of_run": 0.015
+  }
+}

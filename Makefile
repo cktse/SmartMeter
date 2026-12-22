@@ -44,3 +44,11 @@ run:
 connect:
 	@echo "Use ^C to break from bootup to get into Python prompt, then ^] to exit mpremote"
 	mpremote connect /dev/tty.usbserial-5B1E0460401
+
+# run the automated tests on the development machine (no device needed)
+test:
+	python3 -B tests/run.py
+
+# regenerate the test baselines; review the diff before committing
+baseline:
+	python3 -B tests/run.py --update
