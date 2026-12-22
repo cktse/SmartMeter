@@ -53,7 +53,7 @@ class CalcCharge:
         last_tier = 0
         p = usage
         for tier, price in self.db.get('tiers'):
-            if tier is None:
+            if tier is None or p < tier-last_tier:
                 fee += price*p
                 break
             else:
