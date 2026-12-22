@@ -43,4 +43,4 @@ run:
 
 connect:
 	@echo "Use ^C to break from bootup to get into Python prompt, then ^] to exit mpremote"
-	mpremote connect /dev/tty.wchusbserial5B1E0460401
+	mpremote connect /dev/tty.usbserial-5B1E0460401
