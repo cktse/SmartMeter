@@ -43,6 +43,9 @@ mqtt_client  = None            # MQTT client instance
 _mqtt_connected = False
 max_retries  = 30              # Maximum consecutive failures before reset
 _wifi_sta    = None            # WLAN STA interface
+calendar_file = '/flash/calendar.json'   # 検針日カレンダー
+collect_default = None         # Fixed meter reading day from SmartMeter.json
+collect_year = None            # Year the collect_date list was built for
 
 # ---------------------------------------------------------------------------
 # Colormap (tab10) — identical to original
@@ -161,6 +164,28 @@ def publish_MQTT(values):
     except OSError as e:
         logger.warning('MQTT connection failed, will try to re-connect: %s', e)
         _mqtt_connected = False
+
+# ---------------------------------------------------------------------------
+# Meter reading day (検針日) calendar
+# ---------------------------------------------------------------------------
+def load_collect_date(year):
+    """Meter reading days for `year` as the 13-element list the driver uses:
+    index 1-12 are its months, index 0 is December of the year before."""
+    # calendar.json is keyed by month, e.g. {'2026-12': 3, '2027-01': 5}
+    keys = ['{:04d}-12'.format(year - 1)]
+    keys += ['{:04d}-{:02d}'.format(year, month) for month in range(1, 13)]
+    try:
+        with open(calendar_file) as f:
+            calendar = ujson.load(f)['collect_date']
+        # a month the calendar does not have takes the fixed day
+        collect_date = [int(calendar.get(key, collect_default)) for key in keys]
+        logger.info('calendar file %s loaded', calendar_file)
+    except Exception as e:
+        # a missing or broken calendar is not fatal: every month then takes the fixed day
+        logger.warning('calendar file %s not usable: %s', calendar_file, e)
+        collect_date = [int(collect_default)] * 13
+    logger.info('collect_date for %d: %s', year, collect_date)
+    return collect_date
 
 # ---------------------------------------------------------------------------
 # Status / progress display
@@ -343,19 +368,10 @@ if __name__ == '__main__':
                 if key not in config['mqtt']:
                     raise Exception(f'mqtt.{key} is not defined in SmartMeter.json')
 
-        mday_calendar_file = '/flash/calendar_' + str(utime.localtime()[0]) + '.json' # 検針日カレンダーフ>ァイル名
-        try:
-            with open(mday_calendar_file, 'r') as f:
-                config_cal = ujson.load(f)
-            logger.info(f'calendar file {mday_calendar_file} is founded !')
-            config.update(config_cal) # 基本設定と検針日カレンダーを結合
-        except OSError:
-            logger.info(f'calendar file {mday_calendar_file} is NOT founded !')
-
-        if not isinstance(config['collect_date'], list):
-            config['collect_date'] = [int(config['collect_date'])]*13  # backward compatibility
-        config['collect_date'][0] = config['collect_date'][12]
-        logger.info('collect_date: %s', config['collect_date'])
+        # 検針日カレンダーから今年の検針日リストを作る (カレンダーに無い月は SmartMeter.json の collect_date)
+        collect_default = config['collect_date']
+        collect_year = utime.localtime()[0]
+        config['collect_date'] = load_collect_date(collect_year)
 
         # -- Wi-Fi ------------------------------------------------------------
         status('Connecting Wi-Fi')
@@ -469,6 +485,10 @@ if __name__ == '__main__':
             # Every 60 s – monthly totals
             if t % 60 == 0:
                 try:
+                    # a new year needs a new list, for the app and for the driver
+                    if utime.localtime()[0] != collect_year:
+                        collect_year = utime.localtime()[0]
+                        config['collect_date'] = bp35a1.collect_date = load_collect_date(collect_year)
                     (collect, power_kwh, cumulative_kwh) = bp35a1.monthly_power()
                     amount = charge_func(config['contract_amperage'], power_kwh)
                     collect_range(collect, update)

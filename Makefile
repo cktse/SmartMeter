@@ -11,7 +11,7 @@ APPS =  apps/SMM.py
 
 MAIN =  main.py
 
-CFGS =  calendar_2026.json \
+CFGS =  calendar.json \
         nencho_saiene.json\
         SmartMeter.json \
         tepco_b.json

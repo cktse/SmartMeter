@@ -32,21 +32,13 @@ fi
 
 COLLECT_BASE=2
 
-# tepco_kenshinbi.py rewrites calendar_<year>.json in place, so stash the
-# current one first and only promote it to calendar_old.json on success.
-cal_current=$(ls -1t calendar_[0-9]*.json 2>/dev/null | head -1)
-cal_backup=""
-if [ -n "$cal_current" ]; then
-    cal_backup="calendar_backup.$$.json"
-    cp "$cal_current" "$cal_backup"
-fi
-
-if python tepco_kenshinbi.py $COLLECT_BASE; then
-    [ -n "$cal_backup" ] && mv "$cal_backup" calendar_old.json
+# tepco_kenshinbi.py merges the newly published months into calendar.json
+if python tepco_kenshinbi.py $COLLECT_BASE calendar.json new_calendar.json; then
+    diff -c calendar.json new_calendar.json
+    mv calendar.json old_calendar.json
+    mv new_calendar.json calendar.json
 else
-    echo "ERROR: tepco_kenshinbi.py failed, restoring $cal_current" >&2
-    # restore in case the run truncated the file part way through
-    [ -n "$cal_backup" ] && mv "$cal_backup" "$cal_current"
+    echo "ERROR: tepco_kenshinbi.py failed, keeping calendar.json (see new_calendar.json)" >&2
     rc=1
 fi
 

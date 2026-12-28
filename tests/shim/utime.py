@@ -31,6 +31,10 @@ def localtime(secs=None):
     return (t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, t.tm_wday, t.tm_yday)
 
 
+def gmtime(secs=None):
+    return localtime(secs)
+
+
 def mktime(tm):
     return calendar.timegm(tuple(tm[:6]))
 

@@ -21,7 +21,7 @@ def main():
     args = ap.parse_args()
 
     # appended, not inserted: the root holds a MicroPython-only logging.py that must not shadow the standard one
-    sys.path += [ROOT, os.path.join(HERE, 'shim'), os.path.join(ROOT, 'utils')]
+    sys.path += [ROOT, os.path.join(HERE, 'shim'), os.path.join(ROOT, 'utils'), os.path.join(ROOT, 'apps')]
 
     import baseline
     baseline.UPDATE = args.update

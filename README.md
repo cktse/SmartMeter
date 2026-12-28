@@ -151,19 +151,21 @@ To add your own plan, drop a JSON file next to the others following the same `ba
 
 #### Meter reading day (検針日) calendar
 
-The TEPCO meter reading day is not a fixed day of the month -- it varies by month and by district code (基準検針日, 1 to 5, printed on your bill). Getting this wrong shifts the whole monthly total, so `calendar_<year>.json` carries the actual per-month schedule:
+The TEPCO meter reading day is not a fixed day of the month -- it varies by month and by district code (基準検針日, 1 to 5, printed on your bill). Getting this wrong shifts the whole monthly total, so `calendar.json` carries the actual schedule, keyed by calendar month:
 
 ```json
-{"collect_year": 2026, "collect_base": 2, "collect_date": [2, 5, 3, 4, 6, 7, 4, 6, 4, 3, 5, 4, 3]}
+{"collect_base": 2, "collect_date": {"2026-12": 3, "2027-01": 5, "2027-02": 3, "2027-03": 4}, "last_updated": "..."}
 ```
 
-`collect_date` is indexed by calendar month -- index 1 = January through index 12 = December -- so `collect_date[month]` is a direct lookup (normalized from the fiscal year layout on the TEPCO web site). Index 0 holds the metering day (計量日) as scraped and is overwritten at startup with December's value, which is what makes the "previous month" lookup wrap correctly in January.
+TEPCO publishes the schedule per fiscal year (年度, April to March), one page per year. The scraper maps each column to its real calendar month and merges it into the existing file, so the file rolls forward and there is nothing to rename at the start of a year. January to March sit on the previous fiscal year's page, which is why the scraper fetches that one too.
 
-If no calendar file for the current year is found on the device, the scalar `collect_date` from `SmartMeter.json` is expanded to all 13 entries, which is the old fixed-day behaviour.
+On the device the app turns this into the list of reading days for the current year (plus December of the year before, for the "previous month" lookup in January) and rebuilds it when the year changes, without a restart.
+
+If `calendar.json` is missing, or a month is not in it, that month takes the scalar `collect_date` from `SmartMeter.json`, which is the old fixed-day behaviour.
 
 #### Refreshing the tariff and calendar data
 
-Rates and the calendar both go stale -- the fuel cost adjustment monthly, the renewable levy every May, the calendar every fiscal year (年度). The scrapers in `utils/` pull them straight off the utility web sites; these are meant to run off device (e.g. on the Home Assistance Green)
+Rates and the calendar both go stale -- the fuel cost adjustment monthly, the renewable levy every May, the calendar every fiscal year (年度), when TEPCO publishes the next one. The scrapers in `utils/` pull them straight off the utility web sites; these are meant to run off device (e.g. on the Home Assistance Green)
 
 ```bash
 make refresh          # runs utils/refresh.sh: scrapes all three, keeps the previous copy as old_*.json
@@ -177,7 +179,7 @@ The individual scrapers can also be run by hand from `utils/`:
 ```bash
 python tepco_scraper.py tepco_b --nodate tepco_b.json   # rate table (--nodate: store as 'default', no rate history)
 python tokyo_adj_scraper.py nencho_saiene.json new.json # fuel / renewable adjustments, merged into existing db
-python tepco_kenshinbi.py 2                             # meter reading day calendar for district code 2
+python tepco_kenshinbi.py 2 calendar.json new.json      # meter reading day calendar for district code 2, merged into existing calendar
 ```
 
 #### Ambient (optional)
@@ -228,7 +230,7 @@ What ends up where:
 - SmartMeter.json
 - tepco_b.json (or whichever tariff your `charge_func` loads)
 - nencho_saiene.json
-- calendar_2026.json (meter reading day calendar for the current year)
+- calendar.json (meter reading day calendar)
 - ambient.py (only if using Ambient)
 
 ## Debug

@@ -25,7 +25,9 @@ It is built before any change to device code, so that the first change (failing 
 | `utils/loganalyze.py` (new, section 7) | A curated log excerpt |
 | New modules from the other specs (`history.py`, `configsync.py`) and changed scrapers | Added with those increments, using the same harness |
 
-Not covered: `apps/SMM.py` (the main loop, display, Wi-Fi, MQTT glue), `mqtt.py`, `ntptime.py`, and anything that needs the real radio or meter. There is no automated test for these. They are checked by hand:
+Functions defined at module level in `apps/SMM.py` can be tested: the app's start-up code sits under `if __name__ == '__main__'`, so the tests can import the module without running it. `load_collect_date()` is tested this way.
+
+Not covered: the main loop in `apps/SMM.py`, its display, Wi-Fi and MQTT glue, `mqtt.py`, `ntptime.py`, and anything that needs the real radio or meter. There is no automated test for these. They are checked by hand:
 
 1. Run the change on the device and capture the console log, as today.
 2. Run the log analyser (section 7) on that log and on the log from before the change.
@@ -43,6 +45,8 @@ tests/
     utime.py
     machine.py
     ujson.py
+    M5.py
+    network.py
   data/               curated inputs
   baseline/           expected outputs, one JSON file per test subject
   test_charge.py
@@ -75,6 +79,10 @@ A scripted exchange. The test supplies a list of steps, and each step names what
 ### 5.3 `ujson`
 
 Re-exports the standard `json` module.
+
+### 5.4 `M5` and `network`
+
+Empty modules. They exist only so that `apps/SMM.py` can be imported. The app's display and Wi-Fi code is not exercised.
 
 ## 6. Curated inputs and first test set
 

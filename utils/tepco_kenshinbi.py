@@ -4,13 +4,12 @@ TEPCO 検針日カレンダー データ抽出スクリプト
 Fetches the 検針日 calendar from the TEPCO website and provides a function
 to look up dates by 基準検針日 (district code).
 
-Usage: tepco_kenshinbi.py [collect_base]...
+Usage: tepco_kenshinbi.py collect_base [calendar.json] new_calendar.json
 
-Returns calendar_<year>.json for the given district code, e.g.
-{"collect_year": 2026, "collect_base": 2, "collect_date": [2, 5, 3, 4, 6, 7, 4, 6, 4, 3, 5, 4, 3]}%
-collect_date index has been normalized to match calendar month (not fiscal)
-e.g. collect_date[1]=5 corresponds to Jan 5, 2026
-e.g. collect_date[2]=3 corresponds to Feb 5, 2026
+Writes a rolling calendar for the given district code, keyed by calendar month, e.g.
+{"collect_base": 2, "collect_date": {"2026-12": 3, "2027-01": 5, ...}, "last_updated": "..."}
+The TEPCO page shows one fiscal year (April to March); the previous fiscal year is fetched as well,
+and both are merged into the existing calendar.json if one is given.
 """
 
 import os
@@ -174,27 +173,98 @@ def get_available_codes():
     return sorted(_get_data().keys())
 
 
-# ── CLI demo ─────────────────────────────────────────────────────────────────
+# ── Rolling calendar ─────────────────────────────────────────────────────────
+
+def previous_year_url(url: str, year: int) -> str:
+    """Earlier fiscal years are published beside the main page as <year>.html."""
+    return url.rsplit('/', 1)[0] + f'/{year - 1}.html'
+
+
+def monthly_dates(kijun_kenshinbi: str, url: str = URL) -> tuple[int, dict[str, int]]:
+    """
+    検針日 for one 基準検針日 (district code), keyed by calendar month.
+
+    Returns the fiscal year of the page and e.g. {'2027-04': 6, ..., '2028-03': 6}.
+    A fiscal year runs April to March, so January to March belong to the following calendar year.
+    """
+    year, data = _build_lookup(_fetch_calendar_rows(url))
+    if year is None or not data:
+        raise ValueError(f'検針日カレンダーの表が見つかりません: {url}')
+    code = kijun_kenshinbi.zfill(2)
+    if code not in data:
+        raise KeyError(f"基準検針日 '{code}' が見つかりません。利用可能なコード: {sorted(data.keys())}")
+    entry = data[code]
+    months = {}
+    for month in range(1, 13):
+        if entry[month] is not None:
+            months[f'{year if month >= 4 else year + 1:04d}-{month:02d}'] = entry[month]
+    return year, months
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+def main(argv=None) -> int:
+    import argparse
+    import sys
+    from datetime import datetime
+
+    ap = argparse.ArgumentParser(
+        description='Scrape the TEPCO meter reading day (検針日) calendar into a rolling calendar.json.')
+    ap.add_argument('collect_base', help='基準検針日 (district code printed on the bill), e.g. 2')
+    ap.add_argument('files', nargs='+', metavar='calendar.json',
+                    help='[calendar.json] new_calendar.json: the existing file to merge into (optional), '
+                         'then the file to write')
+    ap.add_argument('--url', default=URL, help='page of the current fiscal year (default: the TEPCO page)')
+    ap.add_argument('--previous', type=int, default=1,
+                    help='earlier fiscal years to fetch as well, from <year>.html beside the page (default 1)')
+    args = ap.parse_args(argv)
+    if len(args.files) > 2:
+        ap.error('expected [calendar.json] new_calendar.json')
+    calfile = args.files[0] if len(args.files) == 2 else None
+    calfile_new = args.files[-1]
+
+    try:
+        year, months = monthly_dates(args.collect_base, args.url)
+    except Exception as e:
+        print(f'ERROR: {args.url}: {e}', file=sys.stderr)
+        return 1
+    print(f'INFO: {year}年度:', months)
+
+    # January to March of the current calendar year are only on the previous fiscal year's page
+    for back in range(1, args.previous + 1):
+        url = previous_year_url(args.url, year - back + 1)
+        try:
+            earlier_year, earlier = monthly_dates(args.collect_base, url)
+        except Exception as e:
+            print(f'WARNING: skipping {url}: {e}', file=sys.stderr)
+            continue
+        print(f'INFO: {earlier_year}年度:', earlier)
+        months = {**earlier, **months}
+
+    # Merge into the existing calendar, if any: months no longer published are kept
+    existing, existing_text = {}, None
+    if calfile is not None:
+        try:
+            print('INFO: reading json from:', calfile)
+            with open(calfile, encoding='utf-8') as f:
+                existing_text = f.read()
+            existing = json.loads(existing_text)
+        except FileNotFoundError:
+            print('Warning: file not found:', calfile)
+    merged = {**existing.get('collect_date', {}), **months}
+    cal = {'collect_base': int(args.collect_base), 'collect_date': merged,
+           'last_updated': str(datetime.now().astimezone())}
+
+    print('INFO: writing json to:', calfile_new)
+    with open(calfile_new, 'w', encoding='utf-8') as f:
+        if merged == existing.get('collect_date') and cal['collect_base'] == existing.get('collect_base'):
+            f.write(existing_text)      # nothing new: keep the file byte for byte, so the device is not asked to rewrite it
+        else:
+            json.dump(cal, f, indent=2, ensure_ascii=False, sort_keys=True)
+            f.write('\n')
+    return 0
+
 
 if __name__ == "__main__":
     import sys
-
-    if len(sys.argv) == 1:
-        print('Usage:', sys.argv[0], '[collect_base]...')
-
-    codes = sys.argv[1:] if len(sys.argv) > 1 else get_available_codes()
-
-    for code in codes:
-        try:
-            result = get_kenshinbi(code)
-            cal = {'collect_year': get_year(), 'collect_base': int(code), 'collect_date': result}
-            print(json.dumps(cal))
-
-            # Write calendar file only if there is exactly 1 code provided (o/w assumed to be testing)
-            if len(sys.argv) == 2:
-                calfile = f'calendar_{get_year()}.json'
-                with open(calfile, 'w') as f:
-                    print('INFO: writing json to:', calfile)
-                    json.dump(cal, f, ensure_ascii=False)
-        except KeyError as e:
-            print(e)
+    sys.exit(main())
