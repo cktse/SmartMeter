@@ -168,6 +168,7 @@ class SequencingTest(unittest.TestCase):
             d.instantaneous_power()
         self.assertEqual(str(caught.exception), 'BP35A1 send failed (EVENT 21 01).')
         self.assertEqual(utime.time() - started, 1)      # the 1 s draining before the send, and no wait after it
+        self.assertTrue(machine.UART.finished())         # the command's closing OK was read, nothing is left behind
 
     def test_failed_write_raises_at_once(self):
         # writes go through the same wait as reads
@@ -178,6 +179,7 @@ class SequencingTest(unittest.TestCase):
             d.write_property('E5', 19)
         self.assertEqual(str(caught.exception), 'BP35A1 send failed (EVENT 21 01).')
         self.assertEqual(utime.time() - started, 1)
+        self.assertTrue(machine.UART.finished())
 
     def test_failed_send_is_not_rescued_by_a_notification(self):
         # seen 4 times in the 2026-12-22 log: failed send, then the half-hourly push, then nothing
@@ -186,6 +188,24 @@ class SequencingTest(unittest.TestCase):
         with self.assertRaises(Exception) as caught:
             d.instantaneous_power()
         self.assertEqual(str(caught.exception), 'BP35A1 send failed (EVENT 21 01).')
+
+    def test_notification_between_failed_send_and_ok(self):
+        d = joined_driver()
+        machine.UART.expect(exchange('E7', 1, ['', SENT_FAILED, RECORDED['notification'], 'OK']))
+        with self.assertRaises(Exception) as caught:
+            d.instantaneous_power()
+        self.assertEqual(str(caught.exception), 'BP35A1 send failed (EVENT 21 01).')
+        self.assertTrue(machine.UART.finished())
+
+    def test_failed_send_without_closing_ok_waits_for_timeout(self):
+        # not seen in 575 failed sends: if the OK never comes, the driver falls back to its timeout
+        d = joined_driver()
+        machine.UART.expect(exchange('E7', 1, ['', SENT_FAILED]))
+        started = utime.time()
+        with self.assertRaises(Exception) as caught:
+            d.instantaneous_power()
+        self.assertEqual(str(caught.exception), 'BP35A1.readln() timeout.')
+        self.assertEqual(utime.time() - started, 61)
 
     def test_only_status_01_is_a_failed_send(self):
         # status 02 is normal straight after SKJOIN, and is left alone if it ever follows a request
@@ -245,6 +265,29 @@ class JoinTest(unittest.TestCase):
         self.assertIn(b'SKSETPWD C TESTPASSWORD\r\n', machine.UART.sent)
         self.assertIn(b'SKSETRBID TESTID\r\n', machine.UART.sent)
         baseline.check(self, 'driver_join', result)
+
+    def test_failed_first_read_during_join_recovers(self):
+        # as on 2026-12-23: the join succeeds, the first property read is not delivered,
+        # and open() retries from SKLL64. The retry must not pick up lines left by the failed read.
+        utime.set_clock(2026, 12, 23, 2, 13)
+        d = BP35A1.BP35A1('TESTID', 'TESTPASSWORD', 60, list(CALENDAR_2026))
+        join = [(c, lines) for c, lines in RECORDED['join'] if not c.startswith(('SKSENDTO', 'hex:'))]
+        retry = [step for step in join if step[0].startswith(('SKLL64', 'SKSREG S2', 'SKSREG S3', 'SKJOIN'))]
+        self.assertEqual(len(retry), 4)
+        machine.UART.expect(
+            [('\r\n', [])] + join
+            + exchange('D3', 1, ['', SENT_FAILED, 'OK'])
+            + retry
+            + delivered('D3', 2, with_tid(FRAMES['D3'], 2))
+            + delivered('E1', 3, with_tid(RECORDED['e1_reply'], 3))
+            + delivered('8A', 4, with_tid(FRAMES['8A'], 4))
+            + delivered('8D', 5, with_tid(FRAMES['8D'], 5)))
+        started = utime.time()
+        self.assertEqual(d.open(), ('2F', '21A3', '001C6400601421A3', '6D'))
+        self.assertEqual(d.ipv6_addr, ADDR)
+        self.assertEqual((d.power_coefficient, d.power_unit), (1, 0.1))
+        self.assertLess(utime.time() - started, 30)      # no 60 s wait anywhere
+        self.assertTrue(machine.UART.finished())
 
 
 if __name__ == '__main__':

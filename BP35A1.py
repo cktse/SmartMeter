@@ -444,6 +444,7 @@ class BP35A1:
 
             # module reports the request was not delivered, so no reply is coming
             if ln.startswith('EVENT 21') and ln.decode().strip().endswith(' 01'):
+                self.wait_for_ok()  # take the command's closing OK, so the next command starts clean
                 raise Exception('BP35A1 send failed (EVENT 21 01).')
 
             if not ln.startswith('ERXUDP'):

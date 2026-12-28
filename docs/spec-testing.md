@@ -135,6 +135,9 @@ Each test builds a fresh driver, so the first request carries the transaction ID
 | Frame from the node profile, not the meter object (`D5`) | Negative | Ignored |
 | Send reported as failed (`EVENT 21 … 01`), for a read and for a write | Negative | Exception naming the failed send, raised at once. Until 2026-12-22 the driver waited the full 60 s here, and this row was the baseline the fix altered |
 | Failed send followed by a notification | Negative | Same exception. The notification does not rescue the request |
+| Notification between the failed-send event and the command's closing `OK` | Negative | Same exception, and nothing is left in the receive buffer |
+| Failed send with no closing `OK` | Negative | Falls back to the 60 s timeout. Not seen in 575 failed sends across four logs |
+| Join succeeds, then the first property read is not delivered (as on 2026-12-23) | Negative | `open()` retries with a valid `SKLL64` and `SKJOIN` and completes without a timeout |
 | `EVENT 21 … 02` after a request | Positive | Not treated as a failure. Only status `01` is |
 | No reply at all | Negative | Exception after 60 simulated seconds |
 | Notification carrying `EA` arrives during an `EA` read | Positive | Not taken for the reply |
@@ -185,7 +188,13 @@ T1 to T3 are increment 1 of both `spec-ota-config.md` and `spec-history-cache.md
 
 Done in `BP35A1.py` on 2026-12-22, tests first: three tests were changed to expect the new behaviour, failed against the old driver, and pass with the fix (40 tests in total). No baseline file changed.
 
-Still to do on the device: run it, capture the log, and compare the analyser's report with the figures in section 7. Expected:
+Result on the device (`smm.log.20261223`, 139 minutes): no timeouts during monitoring, 91 failed sends (4.5% of requests), 818 fast cycles of 840 scheduled and 139 slow cycles of 140.
+
+The same log showed a side effect at start-up. The fix raised as soon as it read the failed-send event and left the command's closing `OK` unread. During monitoring the next request drains it. Inside `open()` the retry does not drain, so `skLL64()` took `OK` for the meter's address, the driver sent `SKJOIN OK`, the module answered `FAIL ER06`, and the join waited 60 s before the next retry succeeded. Corrected on 2026-12-28: the driver reads the closing `OK` before raising. The start-up sequence from that log is now a test, which failed against the first version of the fix (43 tests in total).
+
+What the events mean, from the ROHM command reference (version 1.3.0, pages 20 and 58 to 59): `OK` is the reply to the `SKSENDTO` command and says nothing about delivery. `EVENT 21` reports the transmission: `00` sent and acknowledged, `01` failed (channel busy, transmit-time limit, or no acknowledgement), `02` address resolution performed first and the data resent automatically.
+
+Figures expected before the device run, for reference:
 
 | Measure | Before (2026-12-22) | Expected after |
 |---|---|---|
@@ -213,6 +222,7 @@ Still to do on the device: run it, capture the log, and compare the analyser's r
 
 | Item | Note |
 |---|---|
+| `skLL64()` accepts any line as the address | It takes the first non-empty line it reads, which is how a stray `OK` became the meter's address on 2026-12-23. The cause is removed at the source, so the function is left as it is |
 | `utils/protocol_spec.py` history branch | Decodes from the whole frame where it should use the property data, so the day offset and the 48 values it prints are wrong |
 | `utils/protocol_spec.py` other defects | `if pdc == 0` compares a string with a number and never fires. Running it with no argument raises `IndexError` |
 | `utils/protocol_spec.py` as a module | It runs at import time, so nothing can import it. Making it importable would let the analyser and tests share its decoding |
