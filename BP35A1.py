@@ -414,7 +414,11 @@ class BP35A1:
         self.write_property('E5', days_after_collect(self.collect_date))
 
         # 積算電力量計測値履歴１(E2)の取得
-        (days, collected_power) = self.read_property('E2')
+        (days, slots) = self.read_property('E2')
+        # without the 00:00 reading there is no baseline to subtract
+        if slots[0] is None:
+            raise Exception('Meter has no reading for the last meter reading day.')
+        collected_power = slots[0] * self.power_coefficient * self.power_unit
 
         # 積算電力量計測値 (正方向計測値) (EA)の取得
         (created, power) = self.read_property('EA')
@@ -422,6 +426,16 @@ class BP35A1:
         # 前回検針日と積算電力量計測値(EA)との差分
         # TODO: figure out how to factor into 'EB' (like EA but in reverse direction)
         return (last_collect_day(self.collect_date), power - collected_power, power)
+
+    def history_power(self, day):
+        """
+        day 日前の積算電力量計測値履歴１(E2)の取得: (収集日, 30分毎の計測値 48個, 係数・単位の適用前, データ無しは None)
+        """
+        # 積算履歴収集日１(E5)の設定
+        self.write_property('E5', day)
+
+        # 積算電力量計測値履歴１(E2)の取得
+        return self.read_property('E2')
 
     def close(self):
         """
@@ -510,10 +524,16 @@ class BP35A1:
 
             # 積算電力量計測値履歴１
             if esv == '72' and epc == 'E2':
-                days = int(data[30:30 + 2], 16)
-                power = int(data[32:32 + 8],
-                            16) * self.power_coefficient * self.power_unit
-                return days, power
+                days = int(data[28:28 + 4], 16)
+                count = (len(data) - 32) // 8
+                if count < 48:
+                    raise Exception('Short E2 reply: {} of 48 slots.'.format(count))
+                # raw counters before coefficient and unit, None where the meter has no data (FFFFFFFE)
+                slots = []
+                for i in range(48):
+                    value = data[32 + 8 * i:40 + 8 * i]
+                    slots.append(None if value == 'FFFFFFFE' else int(value, 16))
+                return days, slots
 
             # 積算履歴収集日１
             if esv == '71' and epc == 'E5':

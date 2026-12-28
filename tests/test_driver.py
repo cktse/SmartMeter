@@ -49,6 +49,20 @@ def delivered(epc, tid, *replies, value=None):
     return exchange(epc, tid, ['', SENT_OK, 'OK'] + list(replies), value)
 
 
+def history_frame(line, day, slots_with_no_data=0):
+    """A recorded history reply with its day offset replaced, and optionally its last slots set to "no data".
+
+    The log has no reply for today, so the tests derive one from a recorded reply for a past day.
+    """
+    fields = line.split(' ')
+    data = fields[8]
+    data = data[:28] + '%04X' % day + data[32:]
+    if slots_with_no_data:
+        data = data[:-8 * slots_with_no_data] + 'FFFFFFFE' * slots_with_no_data
+    fields[8] = data
+    return ' '.join(fields)
+
+
 def joined_driver():
     """A driver in the state it has after a successful join to this meter."""
     utime.set_clock(2026, 12, 22, 9, 40)
@@ -75,7 +89,22 @@ class ParsingTest(unittest.TestCase):
         result['E5 write'] = d.write_property('E5', 19)
         self.assertTrue(machine.UART.finished())
 
+        # history: the day offset and all 48 half-hourly counters, raw
+        day, slots = result['E2']
+        self.assertEqual(day, 11)
+        self.assertEqual(len(slots), 48)
+        self.assertEqual((slots[0], slots[47]), (0xF766, 0xF7B6))
+
         baseline.check(self, 'driver_parse', result)
+
+    def test_truncated_history_reply(self):
+        d = joined_driver()
+        fields = FRAMES['E2'].split(' ')
+        fields[8] = fields[8][:-8]          # one slot short
+        machine.UART.expect(delivered('E2', 1, ' '.join(fields)))
+        with self.assertRaises(Exception) as caught:
+            d.read_property('E2')
+        self.assertEqual(str(caught.exception), 'Short E2 reply: 47 of 48 slots.')
 
     def test_property_the_driver_does_not_parse(self):
         result = {}
@@ -115,6 +144,63 @@ class SequencingTest(unittest.TestCase):
         self.assertAlmostEqual(cumulative, 10271.3, places=6)     # as logged by the device
         self.assertAlmostEqual(monthly, 300.5, places=6)          # as published by the device
         baseline.check(self, 'driver_monthly_power', result)
+
+    def test_history_power(self):
+        # one day of history: write the day offset, then read the 48 counters
+        d = joined_driver()
+        machine.UART.expect(
+            delivered('E5', 1, with_tid(RECORDED['e5_write_reply'], 1), value=19)
+            + delivered('E2', 2, with_tid(RECORDED['e2_day19_reply'], 2)))
+        day, slots = d.history_power(19)
+        self.assertTrue(machine.UART.finished())
+        self.assertEqual(day, 19)
+        self.assertEqual(len(slots), 48)
+        self.assertEqual((slots[0], slots[47]), (99708, 99988))      # 9970.8 and 9998.8 kWh on 2026-12-03
+        self.assertEqual(slots, sorted(slots))
+        baseline.check(self, 'driver_history_power', [day, slots])
+
+    def test_history_power_for_today_has_none_for_no_data(self):
+        # the meter marks a slot it has no reading for with 0xFFFFFFFE; callers get None and never see the marker
+        d = joined_driver()
+        today = history_frame(with_tid(RECORDED['e2_day19_reply'], 2), day=0, slots_with_no_data=28)
+        machine.UART.expect(
+            delivered('E5', 1, with_tid(RECORDED['e5_write_reply'], 1), value=0)
+            + delivered('E2', 2, today))
+        day, slots = d.history_power(0)
+        self.assertEqual(day, 0)
+        self.assertEqual(slots[19], 99761)                           # the last slot left with a reading
+        self.assertEqual(slots[20:], [None] * 28)
+
+    def test_monthly_power_without_a_baseline_reading(self):
+        # if the meter has no 00:00 reading for the reading day there is no baseline to subtract.
+        # Until 2026-12-28 the marker was used as a number and a nonsense monthly figure was returned.
+        d = joined_driver()
+        no_data = history_frame(with_tid(RECORDED['e2_day19_reply'], 2), day=19, slots_with_no_data=48)
+        machine.UART.expect(
+            delivered('E5', 1, with_tid(RECORDED['e5_write_reply'], 1), value=19)
+            + delivered('E2', 2, no_data))
+        with self.assertRaises(Exception) as caught:
+            d.monthly_power()
+        self.assertEqual(str(caught.exception), 'Meter has no reading for the last meter reading day.')
+        self.assertTrue(machine.UART.finished())         # the half-hourly reading is not requested
+
+    def test_history_power_stops_when_the_offset_write_fails(self):
+        # the history read must not go out if the day offset was not delivered
+        d = joined_driver()
+        machine.UART.expect(exchange('E5', 1, ['', SENT_FAILED, 'OK'], value=19))
+        with self.assertRaises(Exception) as caught:
+            d.history_power(19)
+        self.assertEqual(str(caught.exception), 'BP35A1 send failed (EVENT 21 01).')
+        self.assertTrue(machine.UART.finished())
+
+    def test_history_power_read_fails(self):
+        d = joined_driver()
+        machine.UART.expect(
+            delivered('E5', 1, with_tid(RECORDED['e5_write_reply'], 1), value=19)
+            + exchange('E2', 2, ['', SENT_FAILED, 'OK']))
+        with self.assertRaises(Exception) as caught:
+            d.history_power(19)
+        self.assertEqual(str(caught.exception), 'BP35A1 send failed (EVENT 21 01).')
 
     def test_notification_before_reply(self):
         d = joined_driver()
