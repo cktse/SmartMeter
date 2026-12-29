@@ -96,7 +96,7 @@ def last_collect_day(collect_date):
             month -= 1                            #         直近検針日は前月
     else:                                         # 今日が今月の検針日以後なら
         day = collect_date[month]                 #     起点は当月の検針日
-    return strftime((year, month, day, 0, 0, 0))  # 直近の検針日を返す
+    return (year, month, day)                     # 直近の検針日を返す
 
 class BP35A1:
     def __init__(self,
@@ -137,6 +137,7 @@ class BP35A1:
 
         self.timeout = 60
         self.tid = 0  # ECHONET Lite TID, incremented per request
+        self.history = None  # optional lookup set by the app: history(date) -> that day's 48 counters, or None
 
     def next_tid(self):
         self.tid = (self.tid + 1) & 0xFFFF
@@ -419,18 +420,27 @@ class BP35A1:
 
     def monthly_power(self):
         """
-        前回検針日を起点とした積算電力量計測値履歴１(E2)の取得
+        前回検針日を起点とした積算電力量
         """
-        # 積算履歴収集日１(E5)の設定
-        # TODO: around midnight rollover, possible that we are ahead or behind that of the meter by 1 day
-        # TODO: should cache by the exact date to avoid hitting meter repeated; disable 30mins around midnight
-        self.write_property('E5', days_after_collect(self.collect_date))
+        collect = last_collect_day(self.collect_date)  # (YYYY, MM, DD)
 
-        # 積算電力量計測値履歴１(E2)の取得
-        (days, slots) = self.read_property('E2')
-        # without the 00:00 reading there is no baseline to subtract
-        if slots[0] is None:
-            raise Exception('Meter has no reading for the last meter reading day.')
+        # 検針日の 30分毎の計測値 48個: 履歴キャッシュにあればそこから、無ければメーターから
+        slots = None
+        if self.history:
+            try:
+                slots = self.history(collect)  # (year, month, day)
+            except Exception as e:
+                logger.exception(e)  # the cache must not cost the monthly figure
+        if not slots or slots[0] is None:
+            # 積算履歴収集日１(E5)の設定
+            # TODO: around midnight rollover, possible that we are ahead or behind that of the meter by 1 day
+            self.write_property('E5', days_after_collect(self.collect_date))
+
+            # 積算電力量計測値履歴１(E2)の取得
+            (days, slots) = self.read_property('E2')
+            # without the 00:00 reading there is no baseline to subtract
+            if slots[0] is None:
+                raise Exception('Meter has no reading for the last meter reading day.')
         collected_power = slots[0] * self.power_coefficient * self.power_unit
 
         # 積算電力量計測値 (正方向計測値) (EA)の取得
@@ -438,7 +448,7 @@ class BP35A1:
 
         # 前回検針日と積算電力量計測値(EA)との差分
         # TODO: figure out how to factor into 'EB' (like EA but in reverse direction)
-        return (last_collect_day(self.collect_date), power - collected_power, power)
+        return (strftime(collect + (0, 0, 0)), power - collected_power, power)
 
     def history_power(self, day):
         """

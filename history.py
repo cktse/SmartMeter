@@ -2,7 +2,8 @@
 # History cache: the meter's 30-minute counters for past days, kept on flash by date.
 # See docs/spec-history-cache.md.
 #
-# A date is a tuple (year, month, day). A day's data is 48 counters, None where the meter had no reading.
+# A date is (year, month, day): the first three fields of a time tuple, as utime.localtime() returns.
+# A day's data is 48 counters, None where the meter had no reading.
 # On flash: <dir>/<meter id>/YYYY-MM.bin, one file per month with 31 records, one per day of the month.
 # A record is the 48 counters followed by their CRC32.
 #
@@ -72,8 +73,11 @@ class History:
                         self.days.add((year, month, day))
 
     def get(self, date):
-        """The 48 counters of a past day, or None if it is not in the cache. It is then fetched ahead of the rest."""
-        date = tuple(date)
+        """
+        The 48 counters of a past day, or None if it is not in the cache. It is then fetched ahead of the rest.
+        date is a time tuple, as utime.localtime() returns. Only its year, month and day are used.
+        """
+        date = tuple(date[:3])
         if date not in self.days:
             self.wanted = date
             return None

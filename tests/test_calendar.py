@@ -77,16 +77,16 @@ class LoadCollectDateTest(unittest.TestCase):
             dates = SMM.load_collect_date(day.year)
             result[day.isoformat()] = [BP35A1.days_after_collect(dates), BP35A1.last_collect_day(dates)]
             day += datetime.timedelta(days=1)
-        self.assertEqual(result['2026-12-31'], [28, '2026-12-03 00:00:00'])
-        self.assertEqual(result['2027-01-01'], [29, '2026-12-03 00:00:00'])
-        self.assertEqual(result['2027-01-04'], [32, '2026-12-03 00:00:00'])
-        self.assertEqual(result['2027-01-05'], [0, '2027-01-05 00:00:00'])
+        self.assertEqual(result['2026-12-31'], [28, (2026, 12, 3)])
+        self.assertEqual(result['2027-01-01'], [29, (2026, 12, 3)])
+        self.assertEqual(result['2027-01-04'], [32, (2026, 12, 3)])
+        self.assertEqual(result['2027-01-05'], [0, (2027, 1, 5)])
         baseline.check(self, 'calendar_year_end', result)
 
     def test_march_2027_reading_day(self):
         utime.set_clock(2027, 3, 4, 12, 0)
         dates = SMM.load_collect_date(2027)
-        self.assertEqual(BP35A1.last_collect_day(dates), '2027-03-04 00:00:00')
+        self.assertEqual(BP35A1.last_collect_day(dates), (2027, 3, 4))
         self.assertEqual(BP35A1.days_after_collect(dates), 0)
 
     # -- negative: a calendar that cannot be used must not stop the device -----

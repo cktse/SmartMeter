@@ -457,6 +457,7 @@ if __name__ == '__main__':
             hist = History(bp35a1.history_power,
                            '%s_%s' % (bp35a1.manufacturer_code, bp35a1.production_number))
             logger.info('History cache: %s', hist.status())
+            bp35a1.history = hist.get      # the monthly figure takes the reading day from the cache
         except Exception as e:
             logger.exception(e)
             hist = None
@@ -537,7 +538,7 @@ if __name__ == '__main__':
                     retries += 1
 
             # History cache – at most one request to the meter, when one is due.
-            # Nothing reads from the cache yet, and an error here must not disturb the monitoring above.
+            # An error here must not disturb the monitoring above.
             if hist:
                 try:
                     event = hist.step()

@@ -149,6 +149,19 @@ class BackfillTest(HistoryTestCase):
         self.assertEqual(h.get((2026, 12, 21)), whole_day((2026, 12, 21)))
         self.assertEqual(len(self.meter.calls), 45)          # reading back makes no request
 
+    def test_get_takes_a_time_tuple(self):
+        # a full time tuple, as utime.localtime() returns, names its day: the time of day is ignored
+        h = self.backfilled()
+        afternoon = (2026, 12, 3, 14, 30, 0, 3, 337)
+        self.assertEqual(h.get(afternoon), h.get((2026, 12, 3)))
+        self.assertEqual(h.get(afternoon), whole_day((2026, 12, 3)))
+
+    def test_missing_day_named_by_a_time_tuple_is_fetched_first(self):
+        h = self.history()
+        self.assertIsNone(h.get((2026, 12, 3, 14, 30, 0, 3, 337)))
+        self.run_for(h, 10)
+        self.assertEqual(self.meter.dates_requested(), [(2026, 12, 3)])
+
     def test_restart_requests_nothing_already_stored(self):
         self.backfilled()
         self.meter.calls.clear()

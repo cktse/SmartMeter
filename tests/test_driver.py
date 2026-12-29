@@ -154,6 +154,86 @@ class SequencingTest(unittest.TestCase):
         self.assertAlmostEqual(monthly, 300.5, places=6)          # as published by the device
         baseline.check(self, 'driver_monthly_power', result)
 
+    # -- monthly figure with the history cache -------------------------------------------------------------
+    # The driver is given a lookup (the cache's get) that returns a past day's 48 counters, or None.
+
+    MONTHLY = (delivered('E5', 1, with_tid(RECORDED['e5_write_reply'], 1), value=19)
+               + delivered('E2', 2, with_tid(RECORDED['e2_day19_reply'], 2))
+               + delivered('EA', 3, with_tid(RECORDED['ea_0900_reply'], 3)))
+    READING_DAY = [99708] + [99708 + 6 * slot for slot in range(1, 48)]      # 00:00 as the meter gave it
+
+    def test_monthly_power_from_the_cache(self):
+        # the reading day is in the cache: only the half-hourly reading is requested, and the figures are
+        # the ones the three-request form gives
+        d = joined_driver()
+        asked = []
+        d.history = lambda date: asked.append(date) or self.READING_DAY
+        machine.UART.expect(delivered('EA', 1, with_tid(RECORDED['ea_0900_reply'], 1)))
+        result = d.monthly_power()
+        self.assertTrue(machine.UART.finished())      # the script has no day offset write and no history read
+        self.assertEqual([tuple(date) for date in asked], [(2026, 12, 3)])      # the day last_collect_day() gives
+        baseline.check(self, 'driver_monthly_power', result)
+
+    def test_monthly_power_asks_the_cache_for_the_reading_day_across_the_year_end(self):
+        # 3 January 2027 is before January's reading day (the 5th), so the day is 3 December 2026, 31 days back
+        d = joined_driver()
+        utime.set_clock(2027, 1, 3, 0, 5)
+        asked = []
+        d.history = lambda date: asked.append(date) or self.READING_DAY
+        machine.UART.expect(delivered('EA', 1, with_tid(RECORDED['ea_0900_reply'], 1)))
+        collect = d.monthly_power()[0]
+        self.assertEqual([tuple(date) for date in asked], [(2026, 12, 3)])
+        self.assertEqual(collect, '2026-12-03 00:00:00')
+
+    def test_monthly_power_from_the_cache_with_a_counter_of_zero(self):
+        # zero is a counter value (a new meter), not a missing reading
+        d = joined_driver()
+        d.history = lambda date: [0] * 48
+        machine.UART.expect(delivered('EA', 1, with_tid(RECORDED['ea_0900_reply'], 1)))
+        collect, monthly, cumulative = d.monthly_power()
+        self.assertTrue(machine.UART.finished())
+        self.assertEqual(monthly, cumulative)
+
+    def test_monthly_power_when_the_cache_does_not_have_the_day(self):
+        # the meter is asked, as without a cache
+        d = joined_driver()
+        d.history = lambda date: None
+        machine.UART.expect(self.MONTHLY)
+        result = d.monthly_power()
+        self.assertTrue(machine.UART.finished())
+        baseline.check(self, 'driver_monthly_power', result)
+
+    def test_monthly_power_when_the_cache_fails(self):
+        # trouble in the cache must not cost the monthly figure
+        d = joined_driver()
+
+        def broken(date):
+            raise OSError('flash')
+        d.history = broken
+        machine.UART.expect(self.MONTHLY)
+        with self.assertLogs('BP35A1', 'ERROR'):
+            result = d.monthly_power()
+        self.assertTrue(machine.UART.finished())
+        baseline.check(self, 'driver_monthly_power', result)
+
+    def test_monthly_power_when_the_cached_day_has_no_midnight_reading(self):
+        d = joined_driver()
+        d.history = lambda date: [None] + self.READING_DAY[1:]
+        machine.UART.expect(self.MONTHLY)
+        result = d.monthly_power()
+        self.assertTrue(machine.UART.finished())
+        baseline.check(self, 'driver_monthly_power', result)
+
+    def test_monthly_power_from_the_cache_when_the_reading_fails(self):
+        # a failed reading is an error as before; the driver does not turn to the meter's history instead
+        d = joined_driver()
+        d.history = lambda date: self.READING_DAY
+        machine.UART.expect(exchange('EA', 1, ['', SENT_FAILED, 'OK']))
+        with self.assertRaises(Exception) as caught:
+            d.monthly_power()
+        self.assertEqual(str(caught.exception), 'BP35A1 send failed (EVENT 21 01).')
+        self.assertTrue(machine.UART.finished())
+
     def test_history_power(self):
         # one day of history: write the day offset, then read the 48 counters
         d = joined_driver()
