@@ -46,6 +46,8 @@ F7720000F7740000F7760000F7770000F7790000F77A0000F77C0000F77E0000F7800000F7810000
 00F7A00000F7A20000F7A40000F7A60000F7A70000F7A90000F7AB0000F7AD0000F7AF0000F7B00000F7B20000F7B40000F7B6',
 'E7': 'ERXUDP FE80:0000:0000:0000:021C:6400:6014:21A3 FE80:0000:0000:0000:021D:1290:0005:747B 0E1A 0E1A 001C6400601421A3 1 0012 1081000102880105FF017201E70400000278',
 'E8': 'ERXUDP FE80:0000:0000:0000:021C:6400:6014:21A3 FE80:0000:0000:0000:021D:1290:0005:747B 0E1A 0E1A 001C6400601421A3 1 0012 1081000102880105FF017201E804001E0032',
+# E7 and E8 read in one request (OPC 2), captured 2026-12-29
+'E7E8': 'ERXUDP FE80:0000:0000:0000:021C:6400:6014:21A3 FE80:0000:0000:0000:021D:1290:0005:747B 0E1A 0E1A 001C6400601421A3 1 0018 1081000502880105FF017202E70400000D44E80400B40078',
 'EA': 'ERXUDP FE80:0000:0000:0000:021C:6400:6014:21A3 FE80:0000:0000:0000:021D:1290:0005:747B 0E1A 0E1A 001C6400601421A3 1 0019 1081000102880105FF017201EA0B07EA05140E00000000FE68',
 'EB': 'ERXUDP FE80:0000:0000:0000:021C:6400:6014:21A3 FE80:0000:0000:0000:021D:1290:0005:747B 0E1A 0E1A 001C6400601421A3 1 0019 1081000102880105FF017201EB0B07EA0518161E0000000016',
 '80': 'ERXUDP FE80:0000:0000:0000:021C:6400:6014:21A3 FE80:0000:0000:0000:021D:1290:0005:747B 0E1A 0E1A 001C6400601421A3 1 000F 1081000102880105FF017201800130',
@@ -63,10 +65,8 @@ F7720000F7740000F7760000F7770000F7790000F77A0000F77C0000F77E0000F7800000F7810000
 '9F': 'ERXUDP FE80:0000:0000:0000:021C:6400:6014:21A3 FE80:0000:0000:0000:021D:1290:0005:747B 0E1A 0E1A 001C6400601421A3 1 001F 1081000102880105FF0172019F111941414160404000624300414040430202',
 }
 
-if len(sys.argv[1]) == 2:
-    x = xl[sys.argv[1]]
-else:
-    x = sys.argv[1]
+# a key of the table above, or a whole ERXUDP line
+x = xl.get(sys.argv[1], sys.argv[1])
 
 # always 9 components, space-delimited
 values = x.split(' ')
@@ -102,6 +102,7 @@ print('Data  : len(', int(len(data)/2), ')')
 # DEOJ: 送信先Echonet Liteオブジェクト指定 (3bytes)
 # ESV: Echonet Liteサービス (1byte)
 # OPC: 処理プロパティ数 (1byte)
+# 以下、OPC 個のプロパティが続く
 # EPC: Echonet Liteプロパティ (1byte)
 # PDC: EDTのバイト数 (1byte)
 # EDT: プロパティ値データ (PDCで指定bytes)
@@ -113,141 +114,148 @@ seoj  = data[ 8: 8 + 6]
 deoj  = data[14:14 + 6]
 esv   = data[20:20 + 2]
 opc   = data[22:22 + 2]
-epc   = data[24:24 + 2]
-pdc   = data[26:26 + 2]
-edt   = data[28:]
 
 print('\tSEOJ :', seoj)
 print('\tDEOJ :', deoj)
 print('\tESV  :', esv, 'OK' if esv[0]=='7' else 'NOT OK' if esv[0]=='5' else 'UNKNOWN')
 print('\tOPC  :', opc)
-print('\tEPC  :', epc)
-print('\tPDC  :', pdc)
-print('\tEDT  :', edt)
 
-if pdc == 0:
-    exit(0)
+# one EPC, PDC and EDT per property
+pos = 24
+for _ in range(h2i(opc)):
+    epc = data[pos:pos + 2]
+    pdc = data[pos + 2:pos + 4]
+    edt = data[pos + 4:pos + 4 + h2i(pdc) * 2]
+    pos += 4 + h2i(pdc) * 2
 
-if epc == '80':
-    # 動作状態
-    # unsigned char
-    status = edt[:2]
-    print('80.status:', status)
+    print('\tEPC  :', epc)
+    print('\tPDC  :', pdc)
+    print('\tEDT  :', edt)
 
-elif epc == '81':
-    # 設置場所
-    # unsigned char
-    loc = h2i(edt[:2])
-    bitmap = '' 
-    for i in range(7, -1, -1):
-        bitmap += str(((loc >> i) & 1))
-    free = bitmap[0]
-    loc_code = bitmap[1:1 + 4]
-    loc_num  = bitmap[5:]
-    loc_text = [
-        None,
-        '居間、リビング',
-        '食堂、ダイニング',
-        '台所、キッチン', 
-        '浴室、バス',
-        'トイレ', 
-        '洗面所、脱衣所',
-        '廊下',
-        '部屋',
-        '階段',
-        '玄関',
-        '納戸',
-        '庭、外周',
-        '車庫', 
-        'ベランダ、バルコニー', 
-        'その他',
-    ]
+    # a property the meter did not answer has no data
+    if h2i(pdc) == 0:
+        continue
+
+    if epc == '80':
+        # 動作状態
+        # unsigned char
+        status = edt[:2]
+        print('80.status:', status)
+
+    elif epc == '81':
+        # 設置場所
+        # unsigned char
+        loc = h2i(edt[:2])
+        bitmap = '' 
+        for i in range(7, -1, -1):
+            bitmap += str(((loc >> i) & 1))
+        free = bitmap[0]
+        loc_code = bitmap[1:1 + 4]
+        loc_num  = bitmap[5:]
+        loc_text = [
+            None,
+            '居間、リビング',
+            '食堂、ダイニング',
+            '台所、キッチン', 
+            '浴室、バス',
+            'トイレ', 
+            '洗面所、脱衣所',
+            '廊下',
+            '部屋',
+            '階段',
+            '玄関',
+            '納戸',
+            '庭、外周',
+            '車庫', 
+            'ベランダ、バルコニー', 
+            'その他',
+        ]
     
-    print('81.location:', loc, free, loc_code, loc_num, 'UNDEFINED' if loc == 255 else 'FREE' if free == '1' else loc_text[int(loc_code, 2)])
+        print('81.location:', loc, free, loc_code, loc_num, 'UNDEFINED' if loc == 255 else 'FREE' if free == '1' else loc_text[int(loc_code, 2)])
 
-elif epc == '82':
-    # 規格 Version 情報
-    # unsigned char×4
-    reserved_1 = edt[ :2]
-    reserved_2 = edt[2:2 + 2]
-    release    = chr(h2i(edt[4:4 + 2]))
-    revision   = edt[6:]
-    print('82.version:', reserved_1, reserved_2, release, revision)
+    elif epc == '82':
+        # 規格 Version 情報
+        # unsigned char×4
+        reserved_1 = edt[ :2]
+        reserved_2 = edt[2:2 + 2]
+        release    = chr(h2i(edt[4:4 + 2]))
+        revision   = edt[6:]
+        print('82.version:', reserved_1, reserved_2, release, revision)
     
-elif epc == '88':
-    # 異常発生状態
-    # unsigned char
-    error_code = edt[:2]
-    error_text = 'YES' if error_code == '41' else 'NO' if error_code == '42' else 'UNKNOWN'
-    print('88.abnormal:', error_code, error_text)
+    elif epc == '88':
+        # 異常発生状態
+        # unsigned char
+        error_code = edt[:2]
+        error_text = 'YES' if error_code == '41' else 'NO' if error_code == '42' else 'UNKNOWN'
+        print('88.abnormal:', error_code, error_text)
 
-elif epc == '8A':
-    # メーカコード
-    # unsigned char×3
-    # https://echonet.jp/wp/wp-content/uploads/pdf/General/Echonet/ManufacturerCode/list_code.pdf
-    # e.g. 000016 = 株式会社東芝
-    maker = edt[:6]
-    print('8A.maker:', maker)
+    elif epc == '8A':
+        # メーカコード
+        # unsigned char×3
+        # https://echonet.jp/wp/wp-content/uploads/pdf/General/Echonet/ManufacturerCode/list_code.pdf
+        # e.g. 000016 = 株式会社東芝
+        maker = edt[:6]
+        print('8A.maker:', maker)
 
-elif epc == '8D':
-    # 製造番号
-    # 12-byte ascii
-    serial = bytes.fromhex(edt).decode('ascii')
-    print('8D.serial:', serial)
+    elif epc == '8D':
+        # 製造番号
+        # 12-byte ascii
+        serial = bytes.fromhex(edt).decode('ascii')
+        print('8D.serial:', serial)
 
-elif epc in ['9D', '9E', '9F']:
-    # Property Map
-    p_count = h2i(edt[:2])
-    p_raw   = edt[2:]
-    epcs = []
-    if p_count <= 10:
-        # format 1 (list)
-        for i in range(p_count):
-            epcs.append(p_raw[i*2:i*2 + 2])
-    else:
-        # format 2 (bitmap)
-        byte_list = h2l(p_raw)
-        for i, byte in enumerate(byte_list):
-            print(i, byte)
-            for bit in range(8):
-                if byte & (1 << bit):
-                    m_epc = ((bit + 8) << 4) | i
-                    epcs.append(m_epc)
-        epcs = list(map(lambda n: f'{n:X}', sorted(epcs)))
-    print(f'{epc}.properties:', p_count, epcs)
-    assert(p_count == len(epcs))
+    elif epc in ['9D', '9E', '9F']:
+        # Property Map
+        p_count = h2i(edt[:2])
+        p_raw   = edt[2:]
+        epcs = []
+        if p_count <= 10:
+            # format 1 (list)
+            for i in range(p_count):
+                epcs.append(p_raw[i*2:i*2 + 2])
+        else:
+            # format 2 (bitmap)
+            byte_list = h2l(p_raw)
+            for i, byte in enumerate(byte_list):
+                print(i, byte)
+                for bit in range(8):
+                    if byte & (1 << bit):
+                        m_epc = ((bit + 8) << 4) | i
+                        epcs.append(m_epc)
+            epcs = list(map(lambda n: f'{n:X}', sorted(epcs)))
+        print(f'{epc}.properties:', p_count, epcs)
+        assert(p_count == len(epcs))
 
-elif epc == 'E2':
-    # E2 historical query of cumulative energy in 30mins interval (day set via E5)
-    # unsigned short = historical data as of N days from today 
-    # unsigned long x48 = 24x2 30mins in the day from 00:00 to 23:30
-    n = h2i(data[:2])
-    e = [h2i(data[2+i*8:2+(i+1)*8]) for i in range(0, 48)]
-    print('E2.n:', n)
-    print('E2.e:', e)
+    elif epc == 'E2':
+        # E2 historical query of cumulative energy in 30mins interval (day set via E5)
+        # unsigned short = historical data as of N days from today 
+        # unsigned long x48 = 24x2 30mins in the day from 00:00 to 23:30
+        n = h2i(data[:2])
+        e = [h2i(data[2+i*8:2+(i+1)*8]) for i in range(0, 48)]
+        print('E2.n:', n)
+        print('E2.e:', e)
 
-elif epc == 'E7':
-    # E7 Measured instantaneous electric energy
-    # signed long
-    e = h2sl(edt[:8])
-    print(e)
+    elif epc == 'E7':
+        # E7 Measured instantaneous electric energy
+        # signed long
+        e = h2sl(edt[:8])
+        print(e)
 
-elif epc == 'E8':
-    # E8 Measured instantaneous currents
-    # signed short x2
-    r = h2ss(edt[:4])
-    t = h2ss(edt[4:])
-    if r == 0x7FFE:
-        r = 0
-    if t == 0x7FFE:
-        t = 0
-    print(f'E8: r:{r/10.0} + t:{t/10.0} = {(r+t)/10.0}')
+    elif epc == 'E8':
+        # E8 Measured instantaneous currents
+        # signed short x2
+        r = h2ss(edt[:4])
+        t = h2ss(edt[4:])
+        if r == 0x7FFE:
+            r = 0
+        if t == 0x7FFE:
+            t = 0
+        print(f'E8: r:{r/10.0} + t:{t/10.0} = {(r+t)/10.0}')
 
-elif epc in ['EA', 'EB']:
-    # Cumulative amounts of electric energy measured at fixed time
-    # EA=normal direction; EB=reverse direction
-    # unsigned short + unsigned char×2 + unsigned char×3 + unsigned long
-    year = h2i(edt[:4])
-    date = h2l(edt[4:14])
-    en_t = h2i(edt[14:])
-    print(f'{epc}:', (year, date[0], date[1], date[2], date[3], date[4]), en_t)
+    elif epc in ['EA', 'EB']:
+        # Cumulative amounts of electric energy measured at fixed time
+        # EA=normal direction; EB=reverse direction
+        # unsigned short + unsigned char×2 + unsigned char×3 + unsigned long
+        year = h2i(edt[:4])
+        date = h2l(edt[4:14])
+        en_t = h2i(edt[14:])
+        print(f'{epc}:', (year, date[0], date[1], date[2], date[3], date[4]), en_t)

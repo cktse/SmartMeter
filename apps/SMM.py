@@ -476,8 +476,7 @@ if __name__ == '__main__':
             # Every 10 s – instantaneous readings
             if t % 10 == 0:
                 try:
-                    (_, amperage_r, amperage_t) = bp35a1.instantaneous_amperage()
-                    (update, power_kw) = bp35a1.instantaneous_power()
+                    (update, power_kw, amperage_r, amperage_t) = bp35a1.instantaneous()
                     amperage = amperage_r + amperage_t
                     instantaneous_amperage(amperage)  # TODO: r+t logic is technically incorrect
                     instantaneous_power(power_kw)

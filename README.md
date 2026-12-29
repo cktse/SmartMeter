@@ -22,6 +22,7 @@ While a number of similar projects had existed for some time, I ended up chosing
 - Improve accuracy of Tepco charge calculator -- support the [meter reading day (検針日)](https://www.tepco.co.jp/pg/consignment/liberalization/kyoukyusya/change/retail/calendar.html) calendar including utility scripts to scrap data off the TEPCO web site
 - Keep the meter's 30-minute readings on the device: a history cache reads each past day once and stores it on flash, so the meter is no longer asked for the same day every minute (see [History cache](#history-cache))
 - Recover faster from radio errors: when the Wi-SUN module reports that a request was not delivered, the driver gives up at once and retries on the next cycle, where it used to wait 60 seconds for a reply that could not come
+- Read instantaneous power and both phase currents in one request, which halves the real-time traffic to the meter
 - Stop wearing out the Wi-SUN module's flash: the display mode is written only if it is wrong, not on every start
 - Automated tests that run on a development machine with no device attached, plus a log analyser for console captures (see [Testing](#testing))
 
@@ -259,7 +260,7 @@ make baseline         # regenerate the expected results, review the diff before 
 To summarise a console log captured from the device (requests per property, failed sends, timeouts, missed polling cycles):
 
 ```bash
-python utils/loganalyze.py smm.log --slow-epc EA
+python utils/loganalyze.py smm.log --fast-epc E7 --slow-epc EA
 ```
 
 Console logs contain your Route B credential, so keep them out of git.
@@ -292,7 +293,6 @@ On the broker side, `mosquitto_sub -h <broker> -u <user> -P <pass> -t 'echonet/#
 - **Logging in `mqtt.py`** -- still uses bare `print()` rather than the logger, so MQTT chatter cannot be filtered by log level
 - **Hourly usage** -- the 30-minute history is now stored on the device, but `CalcCharge.calc_charge()` still takes a single total. Time-of-use plans need the charge calculation to use it
 - **History export** -- publish the month files over MQTT, so they can be pulled without stopping the device
-- **One request for power and current** -- reading E7 and E8 together would halve the real-time traffic to the meter
 - **Polling loop timing** -- a block only runs if the loop happens to check the clock on the exact second, so a slow request can make it skip a cycle
 - **BP35C1-J11 support** -- the driver is written against BP35A1's SK command set. The newer module is close but not identical, and is untested here
 

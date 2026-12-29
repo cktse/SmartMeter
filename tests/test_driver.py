@@ -33,10 +33,15 @@ def with_tid(line, tid):
 
 
 def request(epc, tid, value=None):
-    """The ECHONET Lite frame the driver is expected to send: a read, or a write when value is given."""
-    service, tail = (b'\x62', b'\x00') if value is None else (b'\x61', bytes([1, value]))
-    return (b'\x10\x81' + bytes([tid >> 8, tid & 0xFF]) + b'\x05\xFF\x01' + b'\x02\x88\x01'
-            + service + b'\x01' + bytes([int(epc, 16)]) + tail)
+    """The ECHONET Lite frame the driver is expected to send: a read, or a write when value is given.
+
+    epc is one property code, or a tuple of them for a read of several properties in one frame.
+    """
+    header = b'\x10\x81' + bytes([tid >> 8, tid & 0xFF]) + b'\x05\xFF\x01' + b'\x02\x88\x01'
+    if value is not None:
+        return header + b'\x61' + b'\x01' + bytes([int(epc, 16), 1, value])
+    epcs = (epc,) if isinstance(epc, str) else epc
+    return header + b'\x62' + bytes([len(epcs)]) + b''.join(bytes([int(code, 16), 0]) for code in epcs)
 
 
 def exchange(epc, tid, lines, value=None):
@@ -47,6 +52,23 @@ def exchange(epc, tid, lines, value=None):
 
 def delivered(epc, tid, *replies, value=None):
     return exchange(epc, tid, ['', SENT_OK, 'OK'] + list(replies), value)
+
+
+BOTH = ('E7', 'E8')      # instantaneous power and currents, asked for in one request
+
+
+def both(tid=1, power=None, current=None, service='72'):
+    """The meter's reply to a read of E7 and E8, as recorded on 2026-12-29: 3396 W, 18.0 A and 12.0 A.
+
+    power and current replace a whole property (code, length and value in hex), and service the service code,
+    for the cases the recording does not cover.
+    """
+    fields = FRAMES['E7E8'].split(' ')
+    data = fields[8]
+    properties = (data[24:36] if power is None else power) + (data[36:] if current is None else current)
+    data = data[:4] + '%04X' % tid + data[8:20] + service + data[22:24] + properties
+    fields[7], fields[8] = '%04X' % (len(data) // 2), data
+    return ' '.join(fields)
 
 
 def history_frame(line, day, slots_with_no_data=0):
@@ -134,6 +156,90 @@ class ParsingTest(unittest.TestCase):
             with self.assertRaises(Exception) as caught:
                 d.read_property(epc)
             self.assertEqual(str(caught.exception), 'Meter returned ESV:52 for EPC:%s' % epc)
+
+
+class InstantaneousTest(unittest.TestCase):
+    """instantaneous(): power (E7) and the two phase currents (E8) in one request."""
+
+    def test_power_and_currents_in_one_request(self):
+        d = joined_driver()
+        machine.UART.expect(delivered(BOTH, 1, both()))
+        result = d.instantaneous()
+        self.assertTrue(machine.UART.finished())
+        self.assertEqual(result[1:], (3396, 18.0, 12.0))          # as the device logged it
+        self.assertEqual(both(tid=5), FRAMES['E7E8'])             # the helper returns the recording unchanged
+        self.assertTrue(result[0].startswith('2026-12-22 09:40:'))
+        self.assertEqual(request(BOTH, 1)[-6:], b'\x62\x02\xE7\x00\xE8\x00')     # one read, two properties
+        baseline.check(self, 'driver_instantaneous', result)
+
+    def test_single_reads_are_unchanged(self):
+        d = joined_driver()
+        machine.UART.expect(delivered('E7', 1, with_tid(FRAMES['E7'], 1))
+                            + delivered('E8', 2, with_tid(FRAMES['E8'], 2)))
+        self.assertEqual(d.instantaneous_power()[1:], (632,))
+        self.assertEqual(d.instantaneous_amperage()[1:], (3.0, 5.0))
+        self.assertEqual(request('E7', 1)[-4:], b'\x62\x01\xE7\x00')
+
+    def test_reverse_power_and_negative_current(self):
+        d = joined_driver()
+        machine.UART.expect(delivered(BOTH, 1, both(power='E704FFFFFF9C', current='E804FFF60014')))
+        self.assertEqual(d.instantaneous()[1:], (-100, -1.0, 2.0))
+
+    def test_phase_without_a_value_reads_as_zero(self):
+        # 7FFE is the meter's marker for no data, on a single-phase two-wire service for example
+        d = joined_driver()
+        machine.UART.expect(delivered(BOTH, 1, both(current='E804001E7FFE')))
+        self.assertEqual(d.instantaneous()[1:], (3396, 3.0, 0.0))
+
+    def test_stale_single_reply_is_skipped(self):
+        d = joined_driver()
+        machine.UART.expect(delivered(BOTH, 1, FRAMES['E8'], both()))
+        with self.assertLogs('BP35A1', 'WARNING'):
+            result = d.instantaneous()
+        self.assertEqual(result[1:], (3396, 18.0, 12.0))
+
+    # -- negative -------------------------------------------------------------
+
+    def test_meter_answers_only_one_of_the_two(self):
+        # a meter that cannot serve both answers with service 52 and an empty E8; no waiting for a timeout
+        d = joined_driver()
+        machine.UART.expect(delivered(BOTH, 1, both(current='E800', service='52')))
+        started = utime.time()
+        with self.assertRaises(Exception) as caught:
+            d.instantaneous()
+        self.assertEqual(str(caught.exception), 'Meter returned ESV:52 for EPC:E7')
+        self.assertLess(utime.time() - started, 5)
+        self.assertTrue(machine.UART.finished())
+
+    def test_reply_with_one_property_only(self):
+        # not allowed by the protocol for a successful reply, but it must not reach the caller as a short tuple
+        d = joined_driver()
+        machine.UART.expect(delivered(BOTH, 1, with_tid(FRAMES['E7'], 1)))
+        with self.assertRaises(Exception) as caught:
+            d.instantaneous()
+        self.assertEqual(str(caught.exception), 'Meter answered only part of E7+E8.')
+
+    def test_truncated_reply(self):
+        d = joined_driver()
+        machine.UART.expect(delivered(BOTH, 1, both(current='E804001E')))
+        with self.assertRaises(Exception) as caught:
+            d.instantaneous()
+        self.assertIn('Unexpected property in reply', str(caught.exception))
+
+    def test_unexpected_property_in_reply(self):
+        d = joined_driver()
+        machine.UART.expect(delivered(BOTH, 1, both(current='D30400000001')))
+        with self.assertRaises(Exception) as caught:
+            d.instantaneous()
+        self.assertIn('Unexpected property in reply', str(caught.exception))
+
+    def test_failed_send(self):
+        d = joined_driver()
+        machine.UART.expect(exchange(BOTH, 1, ['', SENT_FAILED, 'OK']))
+        with self.assertRaises(Exception) as caught:
+            d.instantaneous()
+        self.assertEqual(str(caught.exception), 'BP35A1 send failed (EVENT 21 01).')
+        self.assertTrue(machine.UART.finished())
 
 
 class SequencingTest(unittest.TestCase):

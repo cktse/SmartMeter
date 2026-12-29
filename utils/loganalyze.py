@@ -12,7 +12,8 @@ import json
 import re
 import sys
 
-REQUEST = re.compile(r"^INFO:\w+:(read|write)_property: \('([0-9A-F]{2})',(?: \d+)?\)$")
+# ('E8',) a read, ('E5', 26) a write, ('E7', 'E8') a read of two properties, counted under the first
+REQUEST = re.compile(r"^INFO:\w+:(read|write)_property: \('([0-9A-F]{2})'(?:, (?:\d+|'[0-9A-F]{2}'))*,?\)$")
 RESULT_TIME = re.compile(r"^INFO:\w+:(?:read|write)_property: \('(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)', (.*)\)$")
 COMMAND = re.compile(r"^DEBUG:\w+:(sk\w+)$")
 RECEIVED = re.compile(r"^DEBUG:\w+:(< |drain: b')(.*?)(?:\\r\\n')?$")

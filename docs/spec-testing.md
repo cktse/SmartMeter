@@ -90,7 +90,7 @@ Empty modules. They exist only so that `apps/SMM.py` can be imported. The app's 
 
 | File | Content | Source |
 |---|---|---|
-| `tests/data/frames.json` | 22 recorded reply frames, one per meter property | Extracted once from the `xl` table in `utils/protocol_spec.py`. The tests read only this file and have no dependency on the script |
+| `tests/data/frames.json` | 23 recorded reply frames: one per meter property, and one reply to a read of two properties (`E7E8`) | Extracted once from the `xl` table in `utils/protocol_spec.py`. The tests read only this file and have no dependency on the script |
 | `tests/data/exchanges.json` | Recorded reply lines the frame table lacks (`E1`, the `E5` write, a history reply and a half-hourly reading that belong together, a notification), and the whole join conversation from `SKRESET` to the fourth property read | Clean lines from `smm.log.20261222` |
 | `tests/data/*.json` | Frozen copies of the tariff and adjustment files for every plan in `charge.py` | `utils/*.json` as of 2026-12-15 |
 | `tests/data/log_excerpt.txt` | 412 log lines for the analyser test: boot and join, the first polling cycles, a failed send with its timeout, notifications, capture damage, a failed NTP re-sync, and the end of the log | `smm.log.20261222`, sanitised |
@@ -222,6 +222,32 @@ Changed on 2026-12-29, tests first: `skInit()` reads the mode with `ROPT` and se
 
 Confirmed on the device on 2026-12-29 (`smm.log.20261229-04`): the start-up shows `> ROPT`, `< OK 01`, then `skInit: Succeed` with no `WOPT`.
 
+### 8.3 Power and currents in one request
+
+Added on 2026-12-29, tests first. The app's 10 s block calls `instantaneous()`, one request where it made two. Confirmed on the device the same day (`smm.log.20261229-07`): the meter answers the two-property read with service `72` and both properties in request order, for example `...7202E70400000D44E80400B40078`, which the driver returned as 3,396 W, 18.0 A and 12.0 A.
+
+- `read_property()` takes one or more property codes and sends them in a single read. A call with one code sends the same bytes as before.
+- `instantaneous()` reads `E7` and `E8` together and returns `(time, power, R current, T current)`.
+- The reply is read property by property, using the count and each property's own length. The same code serves a reply with `E7` alone, `E8` alone, or both, so the sign handling exists once.
+
+The idea comes from `BP35A1-newer.py`, which recognises the reply by its total length and reads the values at fixed positions from the end. What is handled here and not there:
+
+| Case | Behaviour |
+|---|---|
+| The meter answers only one of the two (service `52`) | The existing check raises at once. The good value in that reply is not used |
+| A successful reply with one property only | `instantaneous()` raises `Meter answered only part of E7+E8.` |
+| A truncated reply, or a property that was not asked for | Raises with the frame content |
+| Reverse power, negative current, a phase without a value (`7FFE`) | Signed values, and 0 for the phase without a value |
+| A stale single reply ahead of the combined one, a failed send | Skipped, and fail fast, as for any other read |
+
+The tests use the meter's reply as recorded on 2026-12-29 (`E7E8` in `tests/data/frames.json`: 3,396 W, 18.0 A, 12.0 A). The cases the recording does not cover are derived from it by replacing a property or the service code. The first version of these tests used a reply put together from the recorded `E7` and `E8` replies.
+
+`utils/loganalyze.py` recognises a request line with two property codes (`read_property: ('E7', 'E8')`) and counts it under the first. Logs from this version on need `--fast-epc E7 --slow-epc EA`, because the fast block now starts with `E7` and the slow block with `EA`. The defaults (`E8`, `E5`) still describe the logs from before these changes.
+
+The single-property methods `instantaneous_amperage()` and `instantaneous_power()` are still in the driver.
+
+`utils/protocol_spec.py` was changed the same day to decode every property in a frame, where it decoded only the first. It holds the same recorded reply under the key `E7E8`, and it now also decodes the half-hourly notification, which carries `EA` and `EB`. Its output for the 22 single-property frames is byte for byte what it was before. It has no automated tests.
+
 ## 9. Not built
 
 - **A simulator of the radio module's command set.** Scripted exchanges from real logs cover the driver paths with far less code.
@@ -243,7 +269,7 @@ Confirmed on the device on 2026-12-29 (`smm.log.20261229-04`): the start-up show
 | Reset threshold after the fail-fast change | `max_retries = 30` in `apps/SMM.py` counts consecutive failures. A failed send now takes about a second, so 30 in a row take about 5 minutes in a radio outage, where they used to take about 30 |
 | `skLL64()` accepts any line as the address | It takes the first non-empty line it reads, which is how a stray `OK` became the meter's address on 2026-12-23. The cause is removed at the source, so the function is left as it is |
 | `utils/protocol_spec.py` history branch | Decodes from the whole frame where it should use the property data, so the day offset and the 48 values it prints are wrong |
-| `utils/protocol_spec.py` other defects | `if pdc == 0` compares a string with a number and never fires. Running it with no argument raises `IndexError` |
+| `utils/protocol_spec.py` other defects | Running it with no argument raises `IndexError`. Fixed on 2026-12-29, when the script was changed to decode every property in a frame: the `pdc == 0` test compared a string with a number and never fired |
 | `utils/protocol_spec.py` as a module | It runs at import time, so nothing can import it. Making it importable would let the analyser and tests share its decoding |
 | Two copies of the recorded frames | `tests/data/frames.json` is a one-time extract of the table in `utils/protocol_spec.py`. The two are not kept in step, by choice: a hidden dependency from the tests on that script was judged worse than a small frozen copy |
 | Frame decoding in three places | The driver, `protocol_spec.py`, and (minimally) the analyser each split an `ERXUDP` line |

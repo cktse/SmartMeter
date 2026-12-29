@@ -265,7 +265,7 @@ What `tests/test_history.py` covers:
 
 To come with increment 5b: `path()`, and decoder input in the `mosquitto_sub` format.
 
-On the device, by hand: compare request counts per property for 24 hours before and after increment 4, and the monthly figure across a restart and across a meter reading day. From increment 3b on, the cache also writes `E5`, so the log analyser should count slow cycles by the half-hourly read: `--slow-epc EA`.
+On the device, by hand: compare request counts per property for 24 hours before and after increment 4, and the monthly figure across a restart and across a meter reading day. From increment 3b on, the cache also writes `E5`, so the log analyser should count slow cycles by the half-hourly read: `--slow-epc EA`. Since the combined read, the fast block starts with `E7`: `--fast-epc E7`.
 
 ## 10. Known limits
 
@@ -297,7 +297,7 @@ On the device, by hand: compare request counts per property for 24 hours before 
 | Deleting old months | Not needed for about 15 years at the measured capacity |
 | History by absolute date (`EC`, `ED`) | Removes the offset ambiguity, but returns 12 slots per read, so a day costs four requests where `E2` costs one |
 | Reading day logic in its own module | Would let the monthly calculation leave the driver |
-| Several properties in one request | Recommended by the operating guideline. Reading current and power together would halve the real-time traffic. It does not help the backfill, where each day needs its own offset write. The driver would have to parse replies with more than one property, and replies in which only some properties were answered |
+| Several properties in one request | Recommended by the operating guideline. Power and currents are read together since 2026-12-29 (`instantaneous()`, see `spec-testing.md` section 8.3), which halves the real-time traffic. Confirmed on the device the same day. It does not help the backfill, where each day needs its own offset write |
 | Using the pushed half-hourly counters (`EA`, `EB`) | Nice to have. The meter pushes both every 30 minutes and the driver discards them today. Taking them on top of the 60 s poll would give slightly more timely updates, and `EB` would supply the reverse reading that is declared in `mqtt.py` but never published |
 | Holding the pushed counters in the cache as provisional values and comparing them with the history next day | Dropped on 2026-12-29: not enough value for the added state |
 | A message per stored day, and export on request over MQTT | Dropped on 2026-12-29: the retained month files (section 7.3) cover both, and the device does not have to subscribe |

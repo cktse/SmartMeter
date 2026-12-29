@@ -51,6 +51,27 @@ class LogAnalyzeTest(unittest.TestCase):
         self.assertIn('4 in total: 4 after a failed send, 0 other', text)
         self.assertIn('send failed > timeout', text)
 
+    def test_request_for_two_properties(self):
+        # power and currents asked for in one read: counted as one request, under its first property
+        addr = 'FE80:0000:0000:0000:021C:6400:6014:21A3'
+        lines = ["INFO:SMM:read_property: ('E7', 'E8')",
+                 'DEBUG:SMM:skSendTo',
+                 'DEBUG:SMM:> SKSENDTO 1 %s 0E1A 1 0010' % addr,
+                 'INFO:SMM:skSendTo: Succeed',
+                 'DEBUG:SMM:< ',
+                 'DEBUG:SMM:< EVENT 21 %s 00' % addr,
+                 'DEBUG:SMM:< OK',
+                 'DEBUG:SMM:< ERXUDP %s FE80:0000:0000:0000:021D:1290:0005:747B 0E1A 0E1A 001C6400601421A3 1 0018 '
+                 '1081000602880105FF017202E70400000CF0E804001E0032' % addr,
+                 "INFO:SMM:read_property: ('2026-12-22 09:14:03', 3312, 3.0, 5.0)",
+                 "INFO:SMM:read_property: ('EA',)"]
+        r = loganalyze.analyze(lines, fast_epc='E7', slow_epc='EA')
+        self.assertEqual(r['log']['unparsed_lines'], 0)
+        self.assertEqual(r['requests']['total'], 2)
+        self.assertEqual(r['requests']['by_property']['E7 read']['count'], 1)
+        self.assertEqual(r['requests']['by_property']['E7 read']['replied'], 1)
+        self.assertEqual(r['cycles']['fast']['run'], 1)
+
     # -- negative -------------------------------------------------------------
 
     def test_empty_log(self):

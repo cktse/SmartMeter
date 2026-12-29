@@ -294,9 +294,9 @@ class BP35A1:
         return True
 
     @propfunc
-    def read_property(self, epc):
+    def read_property(self, *epcs):
         """
-        プロパティ値読み出し
+        プロパティ値読み出し (複数のプロパティを1回の要求で読み出せる)
         """
         tid = self.next_tid()
         self.drain()
@@ -306,11 +306,11 @@ class BP35A1:
             b'\x05\xFF\x01'  # SEOJ
             b'\x02\x88\x01'  # DEOJ 低圧スマート電力量メータークラス
             b'\x62'  # ESV プロパティ値読み出し(62)
-            b'\x01'  # OPC 1個
-        ) + bytes([int(epc, 16)]) + (
-            b'\x00'  # PDC Read
+        ) + bytes([len(epcs)]) + (  # OPC
+            b''.join(bytes([int(epc, 16), 0]) for epc in epcs)  # EPC, PDC Read
         ))
-        return self.wait_for_data(epc, '72', '%04X' % tid)
+        # a reply lists its properties in request order, so the first one identifies it
+        return self.wait_for_data(epcs[0], '72', '%04X' % tid)
 
     @propfunc
     def write_property(self, epc, value):
@@ -417,6 +417,15 @@ class BP35A1:
         瞬時電流計測値(E8)の取得
         """
         return self.read_property('E8')
+
+    def instantaneous(self):
+        """
+        瞬時電力計測値(E7)と瞬時電流計測値(E8)を1回の要求で取得: (時刻, 電力, R相電流, T相電流)
+        """
+        reply = self.read_property('E7', 'E8')
+        if len(reply) != 4:
+            raise Exception('Meter answered only part of E7+E8.')
+        return reply
 
     def monthly_power(self):
         """
@@ -563,26 +572,30 @@ class BP35A1:
                 result = int(data[-2:], 16)
                 return result
 
-            # 瞬時電力値
-            if esv == '72' and epc == 'E7':
-                power = int(data[-8:], 16)
-                if power >= 0x80000000:
-                    power -= 0x100000000  # Handle signed long 2's complement
-                return strftime(utime.localtime()), power
-
-            # 瞬時電流計測値
-            if esv == '72' and epc == 'E8':
-                r = int(data[-8:-8 + 4], 16)
-                if r == 0x7ffe:
-                    r = 0
-                if r >= 0x8000:
-                    r -= 0x10000  # Handle signed short 2's complement 
-                t = int(data[-4:], 16)
-                if t == 0x7ffe:
-                    t = 0
-                if t >= 0x8000:
-                    t -= 0x10000
-                return strftime(utime.localtime()), r/10.0, t/10.0
+            # 瞬時電力値 (E7), 瞬時電流計測値 (E8): asked for one at a time, or both in one request
+            if esv == '72' and epc in ('E7', 'E8'):
+                result = [strftime(utime.localtime())]
+                pos = 24
+                for _ in range(int(data[22:24], 16)):            # OPC: properties in this reply
+                    prop = data[pos:pos + 2]
+                    size = 2 * int(data[pos + 2:pos + 4], 16)    # PDC, in hex characters
+                    edt = data[pos + 4:pos + 4 + size]
+                    pos += 4 + size
+                    if prop == 'E7' and len(edt) == 8:
+                        power = int(edt, 16)
+                        if power >= 0x80000000:
+                            power -= 0x100000000  # Handle signed long 2's complement
+                        result.append(power)
+                    elif prop == 'E8' and len(edt) == 8:
+                        for value in (int(edt[:4], 16), int(edt[4:], 16)):  # R相, T相
+                            if value == 0x7ffe:
+                                value = 0
+                            if value >= 0x8000:
+                                value -= 0x10000  # Handle signed short 2's complement
+                            result.append(value / 10.0)
+                    else:
+                        raise Exception('Unexpected property in reply: {}'.format(data[20:]))
+                return tuple(result)
 
             # 定時積算電力量
             if esv == '72' and epc == 'EA':
