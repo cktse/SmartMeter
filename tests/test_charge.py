@@ -1,5 +1,8 @@
 """Charge calculation (chargedb.py, charge.py): current behaviour, including known defects."""
+import json
 import os
+import shutil
+import tempfile
 import unittest
 
 import utime
@@ -75,6 +78,27 @@ class ChargeTest(unittest.TestCase):
         self.assertEqual(charge.tepco('60', 300, (2026, 12)), december)
         self.assertEqual(charge.tepco('60', 300, (2027, 1)), january)
         self.assertEqual(charge.tepco('60', 300, (2026, 12)), december)
+
+    def test_invalidate_makes_the_next_call_read_the_files_again(self):
+        # a data file replaced on the running device: same month, new content
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        for name in TEPCO_FILES:
+            shutil.copy(os.path.join(DATA, name), tmp)
+        os.chdir(tmp)
+        month = (2026, 12)
+        before = charge.tepco('60', 300, month)
+
+        with open('nencho_saiene.json', encoding='utf-8') as f:
+            adjustments = json.load(f)
+        adjustments['2026-12']['nencho'] += 1.0             # one yen more per kWh
+        with open('nencho_saiene.json', 'w', encoding='utf-8') as f:
+            json.dump(adjustments, f)
+
+        self.assertEqual(charge.tepco('60', 300, month), before)             # still the rates read earlier
+        charge._db.invalidate()
+        self.assertEqual(charge.tepco('60', 300, month), before + 300)
+        self.assertEqual(charge._db.json_files, TEPCO_FILES)                 # the file list is known again
 
     # -- negative: known defects, recorded as they behave today --------------
 

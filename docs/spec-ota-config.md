@@ -104,12 +104,14 @@ result = apply(name, payload, verify, dir='/flash', limit=8192)
 2. Compare the payload with the bytes on flash. If they are identical, return `unchanged`. This is what prevents a flash write on every reconnect.
 3. Parse as JSON. Reject if it does not parse to an object.
 4. Write the payload to `<name>.new`.
-5. Call `verify(name, '<name>.new')`. If it raises, remove `<name>.new` and reject with the reason.
+5. Call `verify(name, '<name>.new')`.
 6. Rename `<name>.new` to `<name>` and return `ok`.
+
+If the write, the check or the rename fails, `<name>.new` is removed and the result is `rejected` with the reason. The file in use is untouched in every such case.
 
 The candidate is checked before it replaces anything, so there is no backup copy, no rollback and nothing to repair at boot. Draft 4 replaced the file first and restored a `.bak` copy if the consumer could not use it.
 
-This depends on the firmware renaming over an existing file in one step (open question 2). A `<name>.new` left behind by a power loss is harmless: the next apply overwrites it.
+This depends on the firmware renaming over an existing file in one step (open question 2). If it cannot, the rename fails, the file in use stays, and the status shows the error, so the first apply on the device answers the question without risk. A `<name>.new` left behind by a power loss is harmless: the next apply overwrites it.
 
 ### 6.4 Failure modes
 
@@ -287,9 +289,10 @@ Each step is pushed and observed before the next one starts, and each starts on 
 | # | Increment | Touches | Observable result | State |
 |---|---|---|---|---|
 | 1 | Test harness and baselines for current behaviour (`spec-testing.md`, T1 to T3) | `tests/`, `Makefile`, `utils/loganalyze.py` | `make test` passes against unchanged code | Done |
-| 2 | Month rollover: pass the billing month to the charge function | `apps/SMM.py` | Monthly charge follows the month without a restart | Code and tests done 2026-12-29. Not yet on the device. Expected there: the estimate drops when it takes effect, because the 2027-01 fuel adjustment (-5.32) replaces the 2026-12 one (-4.65). At 579.5 kWh that is 23,165 yen where the device published 23,553 |
+| 2 | Month rollover: pass the billing month to the charge function | `apps/SMM.py` | Monthly charge follows the month without a restart | Done 2026-12-29 and confirmed on the device: at 589.3 kWh the charge went from 23,946 yen (rates of 2026-12) to 23,551 yen (rates of 2027-01), the 0.67 yen per kWh between the two fuel adjustments. Still to see: the change to 2027-02 on 5 January without a restart |
 | 3 | Rolling calendar: scraper output, list builder, year change | `utils/tepco_kenshinbi.py`, `utils/refresh.sh`, `apps/SMM.py`, `Makefile`, `README.md` | Correct reading days after 1 January | Done 2026-12-28. The device loads `calendar.json`. The year change on 1 January 2027 has not been seen yet |
-| 4 | Receive and apply: `configsync.py`, subscribe, `invalidate()`, status topic | `configsync.py`, `apps/SMM.py`, `chargedb.py` | A file published from developer tools is applied and shown in the status | To do. Needs open question 2 answered |
+| 4a | `configsync.apply()` and `CalcCharge.invalidate()`, not yet used | `configsync.py`, `chargedb.py`, `tests/` | `make test` | Done 2026-12-29, 13 tests. Not run under MicroPython yet |
+| 4b | Receive path in the app: charge call before the loop, callback, subscribe, `check_msg()`, the two `verify` checks, reload, status topic | `apps/SMM.py`, `Makefile` | A file published from developer tools is applied and shown in the status | To do |
 | 5 | Green: `refresh.sh` changes, package file, the checks in 10.3 | `utils/refresh.sh`, `utils/smartmeter_package.example.yaml` | Weekly refresh with no manual step | To do |
 
 Increment 2 fixes a defect that exists today and does not depend on MQTT. Without it a device that is not restarted keeps the rates of the month in which it started.
@@ -309,13 +312,13 @@ Done with increments 1 and 3:
 
 Done with increment 2: `billing_month()` is checked for every day from 2026-11-25 to 2027-02-10 against the first reading day after that day, worked out from the calendar file, including the reading days themselves, and against the 2026-03 bill. A month passed as `(year, month)` reaches the rates, and passing a different month reloads them.
 
+Done with increment 4a: `tests/test_configsync.py` covers `apply()`. A changed file is checked and then replaces the old one, with the check seeing the candidate while the old file is still in use. An identical payload writes nothing. A file the device does not have, a leftover `.new`, and a payload with non-ASCII text are handled. Rejected with the file on flash untouched and no candidate left: empty, oversized, malformed JSON, JSON that is not an object, a file the consumer refuses, a rename that fails, flash that cannot be written. `tests/test_charge.py` covers `invalidate()`: without it a replaced file is not read in the same month, with it the next call reads it.
+
 To come:
 
 | Increment | Subject | Positive cases | Negative cases |
 |---|---|---|---|
-| 4 | `configsync.apply()` | A changed file is verified and replaces the old one. An identical payload returns `unchanged` and writes nothing | Empty, oversized, malformed JSON, JSON that is not an object, `verify` raises (the file on flash is untouched and `.new` is removed), a leftover `.new` |
-| 4 | `CalcCharge.invalidate()` | The next call reads the files again | |
-| 4 | The two `verify` checks | A usable tariff file and a usable calendar pass | A tariff file without rates, a calendar with a bad key or a day out of range |
+| 4b | The two `verify` checks | A usable tariff file and a usable calendar pass | A tariff file without rates, a calendar with a bad key or a day out of range |
 
 On device, by hand: publish a changed file and watch the status topic and the next monthly charge. Publish garbage and confirm the file on flash survives. Restart the broker and confirm resubscribe.
 
@@ -355,7 +358,7 @@ On device, by hand: publish a changed file and watch the status topic and the ne
 | Staging copies | The Makefile copies data files from `utils/` to the repository root before `make push` |
 | `main.py` | A copy of `apps/SMM.py` made by the Makefile |
 | `mqtt.py` | Logs with bare `print()`, and its test block has broker credentials in a tracked file |
-| NTP | The device syncs from `jp.pool.ntp.org`, which is an internet dependency. Two hourly re-syncs timed out on 2026-12-29 |
+| NTP | The device syncs from `jp.pool.ntp.org`, which is an internet dependency. A failed sync at start-up is fatal: the device resets and tries again, so it cannot start while NTP is unreachable. On 2026-12-29 two start-ups in a row failed this way before the third succeeded, and two hourly re-syncs timed out (those are only warnings). The board has a real-time clock, so start-up could carry on with the clock's time when NTP fails |
 | Loop scheduling | The loop uses `t % N == 0`, which skips a cycle when a request spans the matching second. Seen on 2026-12-29 during the history backfill |
 | Other uses of the receive path | None at present. Export of history on request would have used it and was dropped, so the subscribe path serves config only |
 
@@ -366,7 +369,7 @@ Code OTA is a later phase. It can reuse the topic scheme and the receive path. W
 ## 15. Open questions
 
 1. **Which month's rates to use: settled on 2026-12-29.** The billing month is the month of the upcoming reading day, confirmed against the 2026-03 bill (section 7.1).
-2. **Firmware facts to confirm on the device:** `os.rename()` over an existing file on `/flash`, and `gc.mem_free()` during normal running. If the rename fails, `apply()` has to remove the old file first, and a power loss between the two steps would leave no file, which needs a decision. `binascii.crc32` is confirmed: the history cache uses it on the device.
+2. **Firmware facts to confirm on the device:** `os.rename()` over an existing file on `/flash`, and `gc.mem_free()` during normal running. The first apply on the device shows whether the rename works: if it does not, the result is `rejected` with the error and nothing is lost. A firmware that cannot rename over a file would need the old file removed first, and a power loss between the two steps would then leave no file, which needs a decision. `binascii.crc32` is confirmed: the history cache uses it on the device.
 3. **Home Assistant facts to confirm on the Green:** the four checks in section 10.3.
 
 Decided:
@@ -387,10 +390,10 @@ Decided:
 | `utils/tepco_kenshinbi.py` | Rolling `calendar.json` output and merge | Done |
 | `Makefile`, `README.md` | `make test`, `make baseline`, `calendar.json` in the file list, calendar and refresh sections | Done |
 | `apps/SMM.py` | `load_collect_date()` and the year check | Done |
-| `apps/SMM.py` | `billing_month()`, passed to the charge function | Done, not yet on the device |
-| `configsync.py` (new) | `apply()` | Increment 4 |
-| `chargedb.py` | Add `invalidate()` | Increment 4 |
-| `apps/SMM.py` | One charge call before the loop, callback, subscribe in `publish_MQTT()`, `check_msg()` in the loop, the two `verify` checks, reload, status publish | Increment 4 |
+| `apps/SMM.py` | `billing_month()`, passed to the charge function | Done |
+| `configsync.py` (new) | `apply()` | Done (4a) |
+| `chargedb.py` | Add `invalidate()` | Done (4a) |
+| `apps/SMM.py`, `Makefile` | One charge call before the loop, callback, subscribe in `publish_MQTT()`, `check_msg()` in the loop, the two `verify` checks, reload, status publish. `configsync.py` pushed to the device | Increment 4b |
 | `utils/refresh.sh` | Optional file name, change to its own directory, `${PYTHON:-python3}` | Increment 5 |
 | `utils/smartmeter_package.example.yaml` (new) | Shell commands and automation for the Green | Increment 5 |
 | `BP35A1.py`, `charge.py`, `mqtt.py` | No change from this spec | |

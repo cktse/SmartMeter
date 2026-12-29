@@ -38,6 +38,10 @@ class CalcCharge:
 
         return self.db
 
+    def invalidate(self):
+        # a data file was replaced: forget the cached key so the next load reads the files again
+        self.json_files = None
+
     def calc_charge(self, contract, usage):
         # TODO: usage may also be a list of hourly usage
         if isinstance(usage, list):
