@@ -168,7 +168,7 @@ The meter keeps 30-minute cumulative readings for the last 45 days. `history.py`
 - On first start the cache works backwards through the 45 days, one request every 30 seconds (about 23 minutes). After that it makes one request a day, shortly after midnight
 - The monthly energy figure takes its baseline (the reading at 00:00 on the last meter reading day) from the cache. The meter is only asked directly on the reading day itself, or on cache miss
 - The cache is optional. If it fails to start or flash fills up, the display and MQTT publishing carry on as before
-- Files hold the raw counters as the meter reports them. Copy them off with `mpremote cp`, and multiply by the meter's coefficient and unit to get kWh
+- `make pull` copies the files to `./hist` (this stops the app, so restart it afterwards), and `python utils/hist2csv.py hist/*/*.bin > history.csv` turns them into one row per half hour: time, raw counter, kWh and usage
 - Progress is published, retained, to `echonet/smartmeter_<mfr>_<serial>/history/status`
 
 Design notes are in `docs/spec-history-cache.md`.
@@ -218,6 +218,7 @@ make refresh          # run web scrapers to refresh json files in utils/
 make                  # copy json files from utils/ into staging
 make connect          # serial REPL (^C to break out of boot, ^] to exit mpremote)
 make push             # copy config + modules + app from staging to the device
+make pull             # copy the history cache from the device into ./hist
 make run              # run apps/SMM.py from staging, without installing
 ```
 
@@ -290,7 +291,7 @@ On the broker side, `mosquitto_sub -h <broker> -u <user> -P <pass> -t 'echonet/#
 - **Manufacturer code lookup** -- `MANUFACTURERS` in `mqtt.py` only maps a handful of codes (the full list is defined by the ECHONET consortium and is too big to carry on device). Unknown codes fall back to the raw hex, which works but reads badly in Home Assistant. Send a PR if your meter's maker is missing
 - **Logging in `mqtt.py`** -- still uses bare `print()` rather than the logger, so MQTT chatter cannot be filtered by log level
 - **Hourly usage** -- the 30-minute history is now stored on the device, but `CalcCharge.calc_charge()` still takes a single total. Time-of-use plans need the charge calculation to use it
-- **History export** -- a script to turn the month files into CSV, and publishing each stored day over MQTT
+- **History export** -- publish the month files over MQTT, so they can be pulled without stopping the device
 - **One request for power and current** -- reading E7 and E8 together would halve the real-time traffic to the meter
 - **Polling loop timing** -- a block only runs if the loop happens to check the clock on the exact second, so a slow request can make it skip a cycle
 - **BP35C1-J11 support** -- the driver is written against BP35A1's SK command set. The newer module is close but not identical, and is untested here

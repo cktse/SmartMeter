@@ -212,6 +212,8 @@ Figures expected before the device run, for reference:
 | Fast cycles run | 907 of 1,570 scheduled | Close to all |
 | Slow cycles run | 149 of 262 scheduled | Close to all |
 
+A failed send is not always an undelivered request. Status `01` also covers a missing acknowledgement, and in that case the meter did receive the request and answers it. Seen on 2026-12-29: 4 of the 536 failed sends in that day's logs were followed by the meter's reply to the abandoned request (for example an `EA` read at 12:29). The driver had already raised, and the late reply was removed by `drain()` before the next request, so nothing was misread. The cost is one skipped cycle in a case where waiting would have produced a value. At under 1% of failed sends this is accepted.
+
 ### 8.2 Display mode written only when needed
 
 The driver's `skInit()` used to send `WOPT 01` at every start, although the module already reported the right mode. The module's manual (section 4.34, page 48) says each `WOPT` is written to its internal flash, which is limited to 10,000 writes, and asks for it to be done once at set-up. Every device start used one, including the intentional restart after a failed ping.

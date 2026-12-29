@@ -38,6 +38,10 @@ push:
 	mpremote cp $(APPS) :apps
 	mpremote cp $(MAIN) :
 
+# copy the history cache's month files from the device into ./hist (stops the app, like push)
+pull:
+	mpremote cp -r :hist .
+
 # run against local apps/SMM.py
 run:
 	mpremote run apps/SMM.py
