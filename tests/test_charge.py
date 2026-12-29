@@ -66,6 +66,16 @@ class ChargeTest(unittest.TestCase):
         self.assertEqual(charge.tepco('60', 300),
                          chargedb.CalcCharge(TEPCO_FILES, (2026, 12, 1)).calc_charge('60', 300))
 
+    def test_passing_the_month_picks_up_new_rates(self):
+        # what the app does: it passes (year, month) on every call, so a change of month reloads the rates
+        december = chargedb.CalcCharge(TEPCO_FILES, (2026, 12, 1)).calc_charge('60', 300)
+        january = chargedb.CalcCharge(TEPCO_FILES, (2027, 1, 1)).calc_charge('60', 300)
+        self.assertNotEqual(december, january)
+
+        self.assertEqual(charge.tepco('60', 300, (2026, 12)), december)
+        self.assertEqual(charge.tepco('60', 300, (2027, 1)), january)
+        self.assertEqual(charge.tepco('60', 300, (2026, 12)), december)
+
     # -- negative: known defects, recorded as they behave today --------------
 
     def test_missing_fuel_adjustment_is_silently_zero(self):

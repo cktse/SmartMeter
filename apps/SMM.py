@@ -26,7 +26,7 @@ import ntptime
 import network
 import logging
 import charge
-from BP35A1 import BP35A1
+from BP35A1 import BP35A1, last_collect_day
 ##from mock_BP35A1 import BP35A1
 
 # ---------------------------------------------------------------------------
@@ -187,6 +187,11 @@ def load_collect_date(year):
         collect_date = [int(collect_default)] * 13
     logger.info('collect_date for %d: %s', year, collect_date)
     return collect_date
+
+def billing_month(collect_date):
+    """(year, month) whose rates apply to the usage being counted: the month of the upcoming reading day."""
+    (year, month, _) = last_collect_day(collect_date)
+    return (year + month // 12, month % 12 + 1)    # one month after the last reading day
 
 # ---------------------------------------------------------------------------
 # Status / progress display
@@ -500,7 +505,7 @@ if __name__ == '__main__':
                         collect_year = utime.localtime()[0]
                         config['collect_date'] = bp35a1.collect_date = load_collect_date(collect_year)
                     (collect, power_kwh, cumulative_kwh) = bp35a1.monthly_power()
-                    amount = charge_func(config['contract_amperage'], power_kwh)
+                    amount = charge_func(config['contract_amperage'], power_kwh, billing_month(config['collect_date']))
                     collect_range(collect, update)
                     monthly_power(power_kwh)
                     monthly_fee(amount)

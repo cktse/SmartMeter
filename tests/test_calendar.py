@@ -89,6 +89,35 @@ class LoadCollectDateTest(unittest.TestCase):
         self.assertEqual(BP35A1.last_collect_day(dates), (2027, 3, 4))
         self.assertEqual(BP35A1.days_after_collect(dates), 0)
 
+    def test_billing_month_is_the_month_of_the_upcoming_reading_day(self):
+        # worked out here from the calendar itself: the first reading day after today, whatever the month
+        readings = sorted(datetime.date(int(key[:4]), int(key[5:]), day) for key, day in CALENDAR.items())
+        result = {}
+        day = datetime.date(2026, 11, 25)
+        while day <= datetime.date(2027, 2, 10):
+            utime.set_clock(day.year, day.month, day.day, 12, 0)
+            upcoming = [reading for reading in readings if reading > day][0]
+            billing = SMM.billing_month(SMM.load_collect_date(day.year))
+            self.assertEqual(billing, (upcoming.year, upcoming.month), day)
+            result[day.isoformat()] = '%04d-%02d' % billing
+            day += datetime.timedelta(days=1)
+        self.assertEqual(result['2026-12-02'], '2026-12')     # the day before the December reading
+        self.assertEqual(result['2026-12-03'], '2027-01')     # a reading day closes its own bill
+        self.assertEqual(result['2026-12-29'], '2027-01')
+        self.assertEqual(result['2027-01-04'], '2027-01')
+        self.assertEqual(result['2027-01-05'], '2027-02')
+
+    def test_billing_month_for_the_bill_of_march_2026(self):
+        # the real bill: read on 4 March 2026 for 3 February to 3 March, at the 2026-03 rates
+        dates = [3, 5, 3, 4, 6, 7, 4, 6, 4, 3, 5, 4, 3]       # February the 3rd, March the 4th
+        for day in (3, 15, 28):
+            utime.set_clock(2026, 2, day, 12, 0)
+            self.assertEqual(SMM.billing_month(dates), (2026, 3))
+        utime.set_clock(2026, 3, 3, 12, 0)
+        self.assertEqual(SMM.billing_month(dates), (2026, 3))
+        utime.set_clock(2026, 3, 4, 12, 0)
+        self.assertEqual(SMM.billing_month(dates), (2026, 4))
+
     # -- negative: a calendar that cannot be used must not stop the device -----
 
     def test_no_calendar_file(self):
