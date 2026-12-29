@@ -252,7 +252,8 @@ On the device, by hand: compare request counts per property for 24 hours before 
 | History by absolute date (`EC`, `ED`) | Removes the offset ambiguity, but returns 12 slots per read, so a day costs four requests where `E2` costs one |
 | Reading day logic in its own module | Would let the monthly calculation leave the driver |
 | Several properties in one request | Recommended by the operating guideline. Reading current and power together would halve the real-time traffic. It does not help the backfill, where each day needs its own offset write. The driver would have to parse replies with more than one property, and replies in which only some properties were answered |
-| Provisional values for today from the pushed half-hourly counters (`EA`, `EB`) | Dropped on 2026-12-29: not enough value. The driver keeps discarding the pushed values |
+| Using the pushed half-hourly counters (`EA`, `EB`) | Nice to have. The meter pushes both every 30 minutes and the driver discards them today. Taking them on top of the 60 s poll would give slightly more timely updates, and `EB` would supply the reverse reading that is declared in `mqtt.py` but never published |
+| Holding the pushed counters in the cache as provisional values and comparing them with the history next day | Dropped on 2026-12-29: not enough value for the added state |
 
 ## 12. Open questions
 
@@ -272,4 +273,4 @@ On the device, by hand: compare request counts per property for 24 hours before 
 | `utils/hist2csv.py` (new, later) | Decode month files to CSV |
 | `tests/test_history.py` (new), `tests/test_driver.py`, `tests/test_reading_day.py` | Section 9 |
 | `Makefile` | `history.py` is pushed to the device with the other modules |
-| `README.md` | Later: describe the cache and the export |
+| `README.md` | Describes the cache and the tests. Later: the export |
