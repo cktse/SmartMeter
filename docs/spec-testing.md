@@ -218,7 +218,7 @@ The driver's `skInit()` used to send `WOPT 01` at every start, although the modu
 
 Changed on 2026-12-29, tests first: `skInit()` reads the mode with `ROPT` and sends `WOPT 01` only if the answer is not `OK 01`. The idea comes from `BP35A1-newer.py`. Four tests cover a module already in the right mode, one in binary mode, and failures of either command. The join replay no longer contains the write.
 
-On the device, the start-up lines should show `> ROPT`, `< OK 01` and no `> WOPT 01` after it.
+Confirmed on the device on 2026-12-29 (`smm.log.20261229-04`): the start-up shows `> ROPT`, `< OK 01`, then `skInit: Succeed` with no `WOPT`.
 
 ## 9. Not built
 

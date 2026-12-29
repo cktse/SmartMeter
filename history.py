@@ -11,7 +11,7 @@ import os
 import struct
 import utime
 
-WINDOW_DAYS = 99                    # past days the meter keeps
+WINDOW_DAYS = 45                    # past days the meter keeps (the protocol's day offset goes up to 99)
 SLOTS = 48                          # half-hourly counters in a day
 COUNTERS = '>%dI' % SLOTS           # a day's counters as stored
 CRC = '>I'

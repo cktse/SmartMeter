@@ -4,7 +4,7 @@ Status: draft 7, 2026-12-29. Rewritten to match `history.py` as built, and short
 
 ## 1. Purpose
 
-The meter keeps 30-minute cumulative energy counters for today and the previous 99 days. The device reads one day with two requests: a write of the day offset (`E5`) and a read of that day's 48 counters (`E2`). Counters for a past time never change, but the current code asks for the same day every 60 s. In the 2026-08-15 log it wrote the same offset 488 times in 14.3 hours and received the same answer each time, about 20% of all meter requests.
+The meter keeps 30-minute cumulative energy counters for today and the previous 45 days (the protocol's day offset goes up to 99, see known limits). The device reads one day with two requests: a write of the day offset (`E5`) and a read of that day's 48 counters (`E2`). Counters for a past time never change, but the current code asks for the same day every 60 s. In the 2026-08-15 log it wrote the same offset 488 times in 14.3 hours and received the same answer each time, about 20% of all meter requests.
 
 The history cache keeps each past day on flash, keyed by its date, so that a day is asked for once. It also leaves the half-hourly data on the device for offline analysis.
 
@@ -56,7 +56,7 @@ Capacity, measured on the device on 2026-12-29: the filesystem has 4,096-byte bl
 
 Rules:
 
-- A day is written as soon as it has been fetched and has passed validation: 99 writes during the first backfill, then one a day.
+- A day is written as soon as it has been fetched and has passed validation: 45 writes during the first backfill, then one a day.
 - Files are kept indefinitely. Nothing is deleted automatically.
 - A new month file is started only if that leaves `reserve_kb` free (default 64 KB). If it does not, or if a write fails, the cache stops fetching until the next restart. Days already stored are still served.
 
@@ -95,7 +95,7 @@ Returns the day from flash if it is stored. Otherwise it returns `None` and reme
 In order:
 
 1. **May a request go out?** Not if flash is full, not within `interval` seconds of the start of the last request (default 30 s), and not within `guard` seconds of midnight (default 120 s each side).
-2. **Which day?** The date a caller is waiting for, if the meter still has it and it is not stored. That date is taken once: if its request fails, the caller's next `get()` puts it first again. Otherwise the oldest day in the meter's window (the 99 days before today) that is not stored, found by walking forward from the oldest day and stopping at the first one missing. The oldest day is the next to leave the window, so it is the one that cannot wait.
+2. **Which day?** The date a caller is waiting for, if the meter still has it and it is not stored. That date is taken once: if its request fails, the caller's next `get()` puts it first again. Otherwise the oldest day in the meter's window (the 45 days before today, `WINDOW_DAYS`) that is not stored, found by walking forward from the oldest day and stopping at the first one missing. The oldest day is the next to leave the window, so it is the one that cannot wait.
 3. **Ask the meter**, using the number of days from that date to today. A failure is counted, and the day is tried again after the interval.
 4. **Did it run into midnight?** If the date changed during the request, or the time is now inside the guard, the answer is discarded, because there is no telling which day it is for.
 5. **Is the answer believable?** See 5.4.
@@ -105,7 +105,7 @@ It returns `None` if no request was made, and otherwise `(outcome, date, why)` w
 
 Consequences:
 
-- A full backfill is 99 requests over about 50 minutes. After that there is one request a day, at about 00:02, for the day that has just ended.
+- A full backfill is 45 requests over about 23 minutes. After that there is one request a day, at about 00:02, for the day that has just ended.
 - When nothing is missing, `step()` looks again after one interval, not on every tick.
 - A request that starts just before the guard and runs into it is wasted. If it was for the oldest day in the window, that day is lost, because the meter no longer has it after midnight.
 
@@ -195,7 +195,7 @@ Each step is pushed and observed before the next. The monthly figure keeps comin
 | 1 | Test harness (`spec-testing.md`) | `tests/`, `Makefile`, `utils/loganalyze.py` | `make test` against unchanged code | Done |
 | 2 | Driver: `E2` returns all counters, `history_power(day)` | `BP35A1.py` | Monthly figure unchanged | Code and tests done, device run to do |
 | 3a | The cache module | `history.py`, `tests/` | `make test` with a fake meter | Done 2026-12-29, 34 tests |
-| 3b | Wire the cache into the app, not yet used | `apps/SMM.py`, `Makefile` | Backfill completes, month files appear, a restart repeats nothing, status is published | Running on the device since 2026-12-29. First hour: 26 days filed, 5 failed requests retried, none rejected, monitoring unaffected. Still to see: the end of the backfill, a restart, the status on MQTT |
+| 3b | Wire the cache into the app, not yet used | `apps/SMM.py`, `Makefile` | Backfill completes, month files appear, a restart repeats nothing, status is published | Done on the device, 2026-12-29: the backfill completed at 10:35 (`stored: 45, missing: 0`) and no request followed it, failed requests were retried, nothing was rejected, each restart carried on from the next day. Still to see: the status on MQTT, and the daily request after midnight |
 | 4 | Monthly figure uses the cached baseline | `BP35A1.py`, `apps/SMM.py` | `E5` and `E2` requests drop to about one a day, figure unchanged | To do |
 | 5 | Provisional values | `BP35A1.py`, `history.py`, `apps/SMM.py` | Match and mismatch counts in the status | To do |
 | 6 | Export: `hist2csv.py`, per-day publish | `utils/hist2csv.py`, `apps/SMM.py` | A CSV of stored days | To do |
@@ -229,8 +229,9 @@ On the device, by hand: compare request counts per property for 24 hours before 
 - **Month files hold raw counters only**, with no coefficient or unit.
 - **Counter wrap is not handled.** It would fail the "counters do not go down" check. At about 4,000 kWh a year it is decades away for this meter.
 - **The loop glue in `apps/SMM.py` is not covered by automated tests.**
-- **This meter does not keep 99 days.** The protocol allows offsets up to 99, and the cache asks for all of them. On 2026-12-29 the meter answered every request for 74 to 99 days back with "no data" in all 48 slots, while 26 days back held real data. Those days are filed as empty and not asked for again, as designed, so the cost is one wasted request per empty day during the first backfill. How far back the meter really goes will show when the backfill reaches days with data.
+- **The window is 45 days, although the protocol's day offset goes up to 99.** Measured on 2026-12-29 with the window still at 99: the meter answered every request for 46 to 99 days back with "no data" in all 48 slots. Real data began 45 days back, and that day was partial: at 10:07 its slots up to 10:00 were already empty. So the meter keeps a rolling 45 days, and the oldest day loses a half-hour slot every half hour. `WINDOW_DAYS` was set to 45 the same day. The figure is not specific to this meter: the Agency for Natural Resources and Energy's material for the next-generation smart meter study group gives it as the current low-voltage specification. Its slide "（参考）現行の低圧スマートメーターの仕様との比較" lists, for the meter itself, 30分値, 有効電力量, 記録期間 45日間. The same slide proposes that the next-generation meter keep its 30-minute values for "精算に必要な期間" (the period needed for billing), with no number. A replacement meter may therefore keep a different number of days, and the constant has to be checked when the meter is changed. Too large a value costs one wasted request per empty day, once. Too small a value only shortens the first backfill. The empty days filed on the device before the change stay on flash and are harmless.
 - **`stored` in the status counts empty days too.** A day filed with no readings at all is still a day that will not be asked for again.
+- **During a backfill the cache makes the app skip polling ticks.** The app's loop runs a block only if it samples the clock on the exact second (`t % 60 == 0`, `t % 10 == 0`). A cache request takes about 5 s and settles into starting just after a 10 s cycle, at about :24 and :54, so it is still running at :30 and :00 and those ticks are lost. On 2026-12-29 the 60 s block ran 3 times in the last 7 minutes of the backfill and 21 times in 26 minutes before that, and about a fifth of the 10 s cycles were skipped. It ran every minute again as soon as the backfill ended. In steady state the cache makes one request a day, so at most one tick is lost. The cause is the loop's exact-second test, which also loses ticks without the cache. Fixing it means changing the loop in `apps/SMM.py`, which has not been decided.
 
 ## 12. Deferred
 
@@ -251,7 +252,7 @@ On the device, by hand: compare request counts per property for 24 hours before 
    - The hard limit is the radio's regulatory transmit-time limit, which the BP35A1 module enforces itself: it reports `EVENT 32` when the limit is reached and cancels sends until `EVENT 33`. No log to date contains either event, with the app sending about 15 requests a minute.
    - The current code has sent the same pair of requests every 60 s for months, so 60 s is proven on this meter. A shorter interval is a matter of leaving room for the real-time polling, not of a protocol limit.
 2. **How provisional values are held** (section 8).
-3. **How many days the meter keeps.** Once the first backfill shows it, decide whether to ask only that far back.
+3. **Ask only as far back as the meter keeps: settled on 2026-12-29.** `WINDOW_DAYS` is 45, a constant and not a setting (see known limits).
 
 ## 14. Changes by file
 

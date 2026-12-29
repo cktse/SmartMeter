@@ -83,7 +83,7 @@ class HistoryTestCase(unittest.TestCase):
     def backfilled(self):
         h = self.history()
         self.run_for(h, 4 * 3600)
-        self.assertEqual(h.status()['stored'], 99)
+        self.assertEqual(h.status()['stored'], 45)
         return h
 
 
@@ -119,11 +119,11 @@ class BackfillTest(HistoryTestCase):
     def test_backfill_fills_the_window_then_stops(self):
         h = self.history()
         self.run_for(h, 4 * 3600)
-        self.assertEqual([day for _, day in self.meter.calls], list(range(99, 0, -1)))      # oldest first
-        self.assertEqual(h.status()['stored'], 99)
+        self.assertEqual([day for _, day in self.meter.calls], list(range(45, 0, -1)))      # oldest first
+        self.assertEqual(h.status()['stored'], 45)
         self.assertEqual(h.status()['missing'], 0)
         self.run_for(h, 3600)
-        self.assertEqual(len(self.meter.calls), 99)                                         # nothing further
+        self.assertEqual(len(self.meter.calls), 45)                                         # nothing further
         baseline.check(self, 'history_backfill_requests', self.meter.calls)
 
     def test_requests_are_spaced_by_the_interval(self):
@@ -135,7 +135,7 @@ class BackfillTest(HistoryTestCase):
     def test_files_on_flash(self):
         self.backfilled()
         folder = os.path.join(self.dir, 'TESTMETER')
-        self.assertEqual(sorted(os.listdir(folder)), ['2026-09.bin', '2026-10.bin', '2026-11.bin', '2026-12.bin'])
+        self.assertEqual(sorted(os.listdir(folder)), ['2026-11.bin', '2026-12.bin'])
         for name in os.listdir(folder):
             self.assertEqual(os.path.getsize(os.path.join(folder, name)), 31 * 196)
         with open(os.path.join(folder, '2026-12.bin'), 'rb') as f:
@@ -147,7 +147,7 @@ class BackfillTest(HistoryTestCase):
         h = self.backfilled()
         self.assertEqual(h.get((2026, 12, 3))[0], counter((2026, 12, 3), 0))
         self.assertEqual(h.get((2026, 12, 21)), whole_day((2026, 12, 21)))
-        self.assertEqual(len(self.meter.calls), 99)          # reading back makes no request
+        self.assertEqual(len(self.meter.calls), 45)          # reading back makes no request
 
     def test_restart_requests_nothing_already_stored(self):
         self.backfilled()
@@ -155,8 +155,8 @@ class BackfillTest(HistoryTestCase):
         with open(os.path.join(self.dir, 'TESTMETER', 'notes.txt'), 'w') as f:
             f.write('not a month file')
         h = self.history()                                   # a restart: a new cache over the same flash
-        self.assertEqual(len(h.days), 99)
-        self.assertEqual((min(h.days), max(h.days)), ((2026, 9, 14), (2026, 12, 21)))
+        self.assertEqual(len(h.days), 45)
+        self.assertEqual((min(h.days), max(h.days)), ((2026, 11, 7), (2026, 12, 21)))
         self.run_for(h, 3600)
         self.assertEqual(self.meter.calls, [])
         self.assertEqual(h.get((2026, 12, 3))[0], counter((2026, 12, 3), 0))
@@ -170,10 +170,10 @@ class BackfillTest(HistoryTestCase):
         self.assertEqual(self.meter.dates_requested().count((2026, 12, 10)), 1)
 
     def test_days_before_installation_are_stored_once(self):
-        self.meter.installed = (2026, 11, 1)
+        self.meter.installed = (2026, 11, 20)
         h = self.backfilled()
-        self.assertEqual(h.get((2026, 10, 15)), [None] * 48)
-        self.assertEqual(len(self.meter.calls), 99)
+        self.assertEqual(h.get((2026, 11, 15)), [None] * 48)
+        self.assertEqual(len(self.meter.calls), 45)
 
     def test_meter_id_separates_stores(self):
         self.backfilled()
@@ -188,8 +188,8 @@ class BackfillTest(HistoryTestCase):
         self.assertEqual(day, 1)
         self.assertGreaterEqual(stamp, '2026-12-23 00:02:00')
         self.assertEqual(h.get((2026, 12, 22)), whole_day((2026, 12, 22)))
-        self.assertEqual(h.status()['stored'], 99)           # the window moved on by one day
-        self.assertEqual(len(self.meter.calls), 100)
+        self.assertEqual(h.status()['stored'], 45)           # the window moved on by one day
+        self.assertEqual(len(self.meter.calls), 46)
 
     # -- negative -------------------------------------------------------------
 
@@ -203,7 +203,7 @@ class BackfillTest(HistoryTestCase):
             f.write(bytes([byte[0] ^ 0x01]))  # one flipped bit
         self.meter.calls.clear()
         h = self.history()
-        self.assertEqual(h.status()['stored'], 98)
+        self.assertEqual(h.status()['stored'], 44)
         self.run_for(h, 600)
         self.assertEqual(self.meter.dates_requested(), [(2026, 12, 10)])
         self.assertEqual(h.get((2026, 12, 10))[5], counter((2026, 12, 10), 5))
@@ -215,10 +215,10 @@ class BackfillTest(HistoryTestCase):
             f.truncate(19 * 196 + 100)      # torn in the middle of the record for 20 December
         self.meter.calls.clear()
         h = self.history()
-        self.assertEqual(h.status()['stored'], 97)
+        self.assertEqual(h.status()['stored'], 43)
         self.run_for(h, 600)
         self.assertEqual(self.meter.dates_requested(), [(2026, 12, 20), (2026, 12, 21)])
-        self.assertEqual(h.status()['stored'], 99)
+        self.assertEqual(h.status()['stored'], 45)
 
     def test_month_file_that_disappears_is_not_an_error(self):
         h = self.backfilled()
@@ -232,7 +232,7 @@ class BackfillTest(HistoryTestCase):
     def test_flash_below_reserve_stops_the_cache(self):
         h = self.history(reserve_kb=10 ** 9)                 # more than any disk has free
         events = self.run_for(h, 3600)
-        self.assertEqual(events, [('failed', (2026, 9, 14), 'no room on flash')])
+        self.assertEqual(events, [('failed', (2026, 11, 7), 'no room on flash')])
         self.assertEqual(len(self.meter.calls), 1)           # nothing more is asked for
         self.assertTrue(h.status()['full'])
         self.assertEqual(h.status()['stored'], 0)
@@ -243,7 +243,7 @@ class BackfillTest(HistoryTestCase):
         h = self.history()
         events = self.run_for(h, 80)
         self.assertEqual([event[0] for event in events], ['failed', 'failed', 'stored', 'stored'])
-        self.assertEqual([day for _, day in self.meter.calls], [99, 99, 99, 98])
+        self.assertEqual([day for _, day in self.meter.calls], [45, 45, 45, 44])
         self.assertEqual(h.status()['failed'], 2)
 
 
@@ -254,7 +254,7 @@ class WantedTest(HistoryTestCase):
         self.assertIsNone(h.get((2026, 12, 3)))              # the billing baseline, not in the cache yet
         self.assertEqual(h.wanted, (2026, 12, 3))
         self.run_for(h, 400)
-        self.assertEqual([day for _, day in self.meter.calls][:3], [19, 99, 98])
+        self.assertEqual([day for _, day in self.meter.calls][:3], [19, 45, 44])
         self.assertIsNone(h.wanted)                          # taken once, not kept
         self.assertEqual(h.get((2026, 12, 3))[0], counter((2026, 12, 3), 0))
 
@@ -264,7 +264,7 @@ class WantedTest(HistoryTestCase):
         h = self.history()
         h.get((2026, 12, 3))
         self.run_for(h, 40)
-        self.assertEqual([day for _, day in self.meter.calls], [19, 99])
+        self.assertEqual([day for _, day in self.meter.calls], [19, 45])
         h.get((2026, 12, 3))
         self.run_for(h, 40)
         self.assertEqual([day for _, day in self.meter.calls][2], 19)
@@ -282,14 +282,14 @@ class WantedTest(HistoryTestCase):
         h = self.backfilled()
         self.assertIsNone(h.get((2026, 12, 22)))             # today is not over, so it is not in the cache
         self.run_for(h, 600)
-        self.assertEqual(len(self.meter.calls), 99)
+        self.assertEqual(len(self.meter.calls), 45)
 
     def test_dates_the_meter_does_not_have_are_not_fetched(self):
         h = self.backfilled()
         self.assertIsNone(h.get((2026, 1, 1)))               # older than the meter keeps
         self.assertIsNone(h.get((2027, 6, 1)))               # in the future
         self.run_for(h, 600)
-        self.assertEqual(len(self.meter.calls), 99)
+        self.assertEqual(len(self.meter.calls), 45)
 
 
 class MidnightTest(HistoryTestCase):
@@ -310,13 +310,13 @@ class MidnightTest(HistoryTestCase):
         utime.set_clock(2026, 12, 22, 23, 57, 57)            # starts 3 s before the guard, takes 6 s
         h = self.history()
         events = self.run_for(h, 10)
-        self.assertEqual(events[0][:2], ('discarded', (2026, 9, 14)))
+        self.assertEqual(events[0][:2], ('discarded', (2026, 11, 7)))
         self.assertEqual(h.status()['stored'], 0)
         # after the guard the cache carries on with the oldest day still in reach: 14 September left the
         # meter's window at midnight, so it is 15 September now
         self.run_for(h, 10 * 60)
         self.assertGreaterEqual(self.meter.calls[1][0], '2026-12-23 00:02:00')
-        self.assertEqual(self.meter.dates_requested()[1], (2026, 9, 15))
+        self.assertEqual(self.meter.dates_requested()[1], (2026, 11, 8))
         self.assertEqual(h.status()['discarded'], 1)
 
     def test_request_that_crosses_midnight_is_discarded(self):
@@ -324,11 +324,11 @@ class MidnightTest(HistoryTestCase):
         self.meter.duration = 600                            # far too slow
         h = self.history()
         events = self.run_for(h, 1)
-        self.assertEqual(events, [('discarded', (2026, 9, 14), 'ran into midnight')])
+        self.assertEqual(events, [('discarded', (2026, 11, 7), 'ran into midnight')])
         self.assertEqual(h.status()['stored'], 0)
 
     def test_backfill_across_midnight(self):
-        utime.set_clock(2026, 12, 22, 23, 30)
+        utime.set_clock(2026, 12, 22, 23, 45)
         h = self.history()
         self.run_for(h, 2 * 3600)
         self.assertTrue(any(stamp < '2026-12-23' for stamp, _ in self.meter.calls))      # some before midnight
@@ -337,7 +337,7 @@ class MidnightTest(HistoryTestCase):
             self.assertFalse('23:58:00' <= stamp[11:] or stamp[11:] < '00:02:00', stamp)
         dates = self.meter.dates_requested()
         self.assertEqual(len(dates), len(set(dates)))        # no date asked for twice
-        self.assertEqual(h.status()['stored'], 99)
+        self.assertEqual(h.status()['stored'], 45)
         self.assertEqual(h.get((2026, 12, 22))[47], counter((2026, 12, 22), 47))
 
 
@@ -355,13 +355,13 @@ class ValidationTest(HistoryTestCase):
         self.assertEqual(h.status()['stored'], 0)
         self.meter.echo = None
         self.run_for(h, 4 * 3600)
-        self.assertEqual(h.status()['stored'], 99)
+        self.assertEqual(h.status()['stored'], 45)
 
     def test_decreasing_values(self):
-        self.meter.decreasing.add((2026, 9, 14))             # the oldest day in the window
+        self.meter.decreasing.add((2026, 11, 7))             # the oldest day in the window
         h = self.history()
         events = self.run_for(h, 10)
-        self.assertEqual(events[0][:2], ('rejected', (2026, 9, 14)))
+        self.assertEqual(events[0][:2], ('rejected', (2026, 11, 7)))
         self.assertEqual(h.status()['rejected'], 1)
 
     def test_day_returned_for_the_wrong_date(self):
@@ -371,14 +371,14 @@ class ValidationTest(HistoryTestCase):
         self.meter.shift = -1
         events = self.run_for(h, 30)
         self.assertEqual(events[0][:2], ('rejected', (2026, 12, 22)))
-        self.assertEqual(h.status()['stored'], 98)           # only the new answer is turned away
+        self.assertEqual(h.status()['stored'], 44)           # only the new answer is turned away
         self.assertEqual(h.get((2026, 12, 21)), whole_day((2026, 12, 21)))     # what was stored stays
 
         self.meter.shift = 0                                 # the disagreement ends
         self.run_for(h, 300)
-        self.assertEqual(h.status()['stored'], 99)
+        self.assertEqual(h.status()['stored'], 45)
         self.assertEqual(h.get((2026, 12, 22)), whole_day((2026, 12, 22)))
-        self.assertEqual(len(self.meter.calls), 101)         # 99, the rejected one, and the good one
+        self.assertEqual(len(self.meter.calls), 47)         # 45, the rejected one, and the good one
 
     def test_clash_that_lasts_is_retried_and_nothing_is_erased(self):
         h = self.backfilled()
@@ -387,7 +387,7 @@ class ValidationTest(HistoryTestCase):
         events = self.run_for(h, 1300)
         self.assertEqual(set(event[:2] for event in events), {('rejected', (2026, 12, 22))})
         self.assertGreater(len(events), 40)                  # once per interval, for as long as it lasts
-        self.assertEqual(h.status()['stored'], 98)
+        self.assertEqual(h.status()['stored'], 44)
         self.assertEqual(h.status()['rejected'], len(events))
 
 
@@ -398,7 +398,7 @@ class StatusTest(HistoryTestCase):
 
     def test_status_of_an_empty_store(self):
         status = self.history().status()
-        self.assertEqual((status['stored'], status['missing'], status['full']), (0, 99, False))
+        self.assertEqual((status['stored'], status['missing'], status['full']), (0, 45, False))
 
 
 if __name__ == '__main__':
