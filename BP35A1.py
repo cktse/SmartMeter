@@ -187,9 +187,22 @@ class BP35A1:
 
     @skfunc
     def skInit(self):
-        return self.exec_command('SKRESET') and self.exec_command(
-            'SKSREG SFE 0') and self.exec_command(
-                'ROPT') and self.exec_command('WOPT 01')
+        if not (self.exec_command('SKRESET') and self.exec_command('SKSREG SFE 0')):
+            return False
+
+        # ERXUDPデータ表示形式の確認 (ROPT): 'OK 01' = 16進ASCII表示, 'OK 00' = バイナリ表示
+        self.writeln('ROPT')
+        while True:
+            ln = self.readln()
+            if ln.startswith('FAIL'):
+                return False
+            if ln.startswith('OK'):
+                break
+        if ln.decode().strip() == 'OK 01':
+            return True
+
+        # WOPT is written to the module's flash (10,000 writes at most), so it is sent only when the mode is wrong
+        return self.exec_command('WOPT 01')
 
     @skfunc
     def skVer(self):

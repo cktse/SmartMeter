@@ -212,6 +212,14 @@ Figures expected before the device run, for reference:
 | Fast cycles run | 907 of 1,570 scheduled | Close to all |
 | Slow cycles run | 149 of 262 scheduled | Close to all |
 
+### 8.2 Display mode written only when needed
+
+The driver's `skInit()` used to send `WOPT 01` at every start, although the module already reported the right mode. The module's manual (section 4.34, page 48) says each `WOPT` is written to its internal flash, which is limited to 10,000 writes, and asks for it to be done once at set-up. Every device start used one, including the intentional restart after a failed ping.
+
+Changed on 2026-12-29, tests first: `skInit()` reads the mode with `ROPT` and sends `WOPT 01` only if the answer is not `OK 01`. The idea comes from `BP35A1-newer.py`. Four tests cover a module already in the right mode, one in binary mode, and failures of either command. The join replay no longer contains the write.
+
+On the device, the start-up lines should show `> ROPT`, `< OK 01` and no `> WOPT 01` after it.
+
 ## 9. Not built
 
 - **A simulator of the radio module's command set.** Scripted exchanges from real logs cover the driver paths with far less code.
@@ -230,6 +238,7 @@ Figures expected before the device run, for reference:
 
 | Item | Note |
 |---|---|
+| Reset threshold after the fail-fast change | `max_retries = 30` in `apps/SMM.py` counts consecutive failures. A failed send now takes about a second, so 30 in a row take about 5 minutes in a radio outage, where they used to take about 30 |
 | `skLL64()` accepts any line as the address | It takes the first non-empty line it reads, which is how a stray `OK` became the meter's address on 2026-12-23. The cause is removed at the source, so the function is left as it is |
 | `utils/protocol_spec.py` history branch | Decodes from the whole frame where it should use the property data, so the day offset and the 48 values it prints are wrong |
 | `utils/protocol_spec.py` other defects | `if pdc == 0` compares a string with a number and never fires. Running it with no argument raises `IndexError` |

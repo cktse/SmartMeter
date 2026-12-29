@@ -63,6 +63,15 @@ def history_frame(line, day, slots_with_no_data=0):
     return ' '.join(fields)
 
 
+def recorded_join():
+    """The join conversation recorded on 2026-12-22, as the driver should hold it now.
+
+    The log has the old driver sending WOPT 01 although the module had just answered ROPT with OK 01.
+    That write is left out: it is no longer sent when the mode is already right.
+    """
+    return [(command, lines) for command, lines in RECORDED['join'] if command != 'WOPT 01']
+
+
 def joined_driver():
     """A driver in the state it has after a successful join to this meter."""
     utime.set_clock(2026, 12, 22, 9, 40)
@@ -335,7 +344,7 @@ class JoinTest(unittest.TestCase):
         utime.set_clock(2026, 12, 22, 9, 13)
         d = BP35A1.BP35A1('TESTID', 'TESTPASSWORD', 60, list(CALENDAR_2026))
         steps = [('\r\n', [])]       # flush() before the first command
-        for command, lines in RECORDED['join']:
+        for command, lines in recorded_join():
             steps.append((bytes.fromhex(command[4:]) if command.startswith('hex:') else command, lines))
         machine.UART.expect(steps)
 
@@ -350,6 +359,7 @@ class JoinTest(unittest.TestCase):
         # the driver passes on the credentials it was given
         self.assertIn(b'SKSETPWD C TESTPASSWORD\r\n', machine.UART.sent)
         self.assertIn(b'SKSETRBID TESTID\r\n', machine.UART.sent)
+        self.assertNotIn(b'WOPT 01\r\n', machine.UART.sent)       # the module was already in hex ASCII mode
         baseline.check(self, 'driver_join', result)
 
     def test_failed_first_read_during_join_recovers(self):
@@ -357,7 +367,7 @@ class JoinTest(unittest.TestCase):
         # and open() retries from SKLL64. The retry must not pick up lines left by the failed read.
         utime.set_clock(2026, 12, 23, 2, 13)
         d = BP35A1.BP35A1('TESTID', 'TESTPASSWORD', 60, list(CALENDAR_2026))
-        join = [(c, lines) for c, lines in RECORDED['join'] if not c.startswith(('SKSENDTO', 'hex:'))]
+        join = [(c, lines) for c, lines in recorded_join() if not c.startswith(('SKSENDTO', 'hex:'))]
         retry = [step for step in join if step[0].startswith(('SKLL64', 'SKSREG S2', 'SKSREG S3', 'SKJOIN'))]
         self.assertEqual(len(retry), 4)
         machine.UART.expect(
@@ -374,6 +384,42 @@ class JoinTest(unittest.TestCase):
         self.assertEqual((d.power_coefficient, d.power_unit), (1, 0.1))
         self.assertLess(utime.time() - started, 30)      # no 60 s wait anywhere
         self.assertTrue(machine.UART.finished())
+
+
+class DisplayModeTest(unittest.TestCase):
+    """skInit(): WOPT is written to the module's flash, which takes 10,000 writes at most, so it is sent only when needed."""
+
+    RESET = [('SKRESET', ['OK']), ('SKSREG SFE 0', ['SKSREG SFE 0', 'OK'])]
+
+    def driver(self):
+        utime.set_clock(2026, 12, 29, 9, 0)
+        return BP35A1.BP35A1('TESTID', 'TESTPASSWORD', 60, list(CALENDAR_2026))
+
+    def test_mode_already_hex_ascii_is_left_alone(self):
+        d = self.driver()
+        machine.UART.expect(self.RESET + [('ROPT', ['OK 01'])])
+        self.assertTrue(d.skInit())
+        self.assertTrue(machine.UART.finished())
+        self.assertNotIn(b'WOPT 01\r\n', machine.UART.sent)
+
+    def test_binary_mode_is_changed_once(self):
+        # a module fresh from the factory answers OK 00
+        d = self.driver()
+        machine.UART.expect(self.RESET + [('ROPT', ['OK 00']), ('WOPT 01', ['OK'])])
+        self.assertTrue(d.skInit())
+        self.assertTrue(machine.UART.finished())
+        self.assertEqual(machine.UART.sent.count(b'WOPT 01\r\n'), 1)
+
+    def test_mode_query_fails(self):
+        d = self.driver()
+        machine.UART.expect(self.RESET + [('ROPT', ['FAIL ER04'])])
+        self.assertFalse(d.skInit())
+        self.assertNotIn(b'WOPT 01\r\n', machine.UART.sent)
+
+    def test_mode_change_fails(self):
+        d = self.driver()
+        machine.UART.expect(self.RESET + [('ROPT', ['OK 00']), ('WOPT 01', ['FAIL ER10'])])
+        self.assertFalse(d.skInit())
 
 
 if __name__ == '__main__':
