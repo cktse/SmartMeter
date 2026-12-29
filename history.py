@@ -39,7 +39,7 @@ def readings(slots):
 
 
 class History:
-    def __init__(self, fetch, meter_id, dir='/flash/hist', interval=120, guard=120, reserve_kb=64):
+    def __init__(self, fetch, meter_id, dir='/flash/hist', interval=30, guard=120, reserve_kb=64):
         """fetch(days_ago) asks the meter for one past day and returns (days_ago as echoed, 48 counters)."""
         self.fetch = fetch
         self.folder = dir + '/' + meter_id     # a replaced meter gets a folder of its own

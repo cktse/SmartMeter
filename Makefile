@@ -1,6 +1,7 @@
 ID = $(shell basename $$(pwd))
 
 FILES = BP35A1.py \
+        history.py \
         charge.py \
         chargedb.py	\
     	mqtt.py \

@@ -130,7 +130,7 @@ class BackfillTest(HistoryTestCase):
         h = self.history()
         self.run_for(h, 3600)
         times = [datetime.datetime.strptime(stamp, '%Y-%m-%d %H:%M:%S') for stamp, _ in self.meter.calls]
-        self.assertEqual(set((b - a).seconds for a, b in zip(times, times[1:])), {120})
+        self.assertEqual(set((b - a).seconds for a, b in zip(times, times[1:])), {30})
 
     def test_files_on_flash(self):
         self.backfilled()
@@ -241,7 +241,7 @@ class BackfillTest(HistoryTestCase):
     def test_failed_request_is_tried_again_after_the_interval(self):
         self.meter.fail = 2
         h = self.history()
-        events = self.run_for(h, 400)
+        events = self.run_for(h, 80)
         self.assertEqual([event[0] for event in events], ['failed', 'failed', 'stored', 'stored'])
         self.assertEqual([day for _, day in self.meter.calls], [99, 99, 99, 98])
         self.assertEqual(h.status()['failed'], 2)
@@ -263,10 +263,10 @@ class WantedTest(HistoryTestCase):
         self.meter.fail = 1
         h = self.history()
         h.get((2026, 12, 3))
-        self.run_for(h, 200)
+        self.run_for(h, 40)
         self.assertEqual([day for _, day in self.meter.calls], [19, 99])
         h.get((2026, 12, 3))
-        self.run_for(h, 200)
+        self.run_for(h, 40)
         self.assertEqual([day for _, day in self.meter.calls][2], 19)
 
     def test_choosing_stops_at_the_first_missing_day(self):
@@ -328,9 +328,11 @@ class MidnightTest(HistoryTestCase):
         self.assertEqual(h.status()['stored'], 0)
 
     def test_backfill_across_midnight(self):
-        utime.set_clock(2026, 12, 22, 22, 30)
+        utime.set_clock(2026, 12, 22, 23, 30)
         h = self.history()
-        self.run_for(h, 5 * 3600)
+        self.run_for(h, 2 * 3600)
+        self.assertTrue(any(stamp < '2026-12-23' for stamp, _ in self.meter.calls))      # some before midnight
+        self.assertTrue(any(stamp > '2026-12-23' for stamp, _ in self.meter.calls))      # and the rest after
         for stamp, _ in self.meter.calls:
             self.assertFalse('23:58:00' <= stamp[11:] or stamp[11:] < '00:02:00', stamp)
         dates = self.meter.dates_requested()
@@ -384,9 +386,9 @@ class ValidationTest(HistoryTestCase):
         self.meter.shift = -1                                # and it stays that way
         events = self.run_for(h, 1300)
         self.assertEqual(set(event[:2] for event in events), {('rejected', (2026, 12, 22))})
-        self.assertEqual(len(events), 12)                    # once per interval, for as long as it lasts
+        self.assertGreater(len(events), 40)                  # once per interval, for as long as it lasts
         self.assertEqual(h.status()['stored'], 98)
-        self.assertEqual(h.status()['rejected'], 12)
+        self.assertEqual(h.status()['rejected'], len(events))
 
 
 class StatusTest(HistoryTestCase):

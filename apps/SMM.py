@@ -46,6 +46,7 @@ _wifi_sta    = None            # WLAN STA interface
 calendar_file = '/flash/calendar.json'   # 検針日カレンダー
 collect_default = None         # Fixed meter reading day from SmartMeter.json
 collect_year = None            # Year the collect_date list was built for
+hist         = None            # History cache, optional: the app runs without it
 
 # ---------------------------------------------------------------------------
 # Colormap (tab10) — identical to original
@@ -449,7 +450,16 @@ if __name__ == '__main__':
                         mqtt.port,
                         mqtt.user)
 
-                
+        # -- History cache ----------------------------------------------------
+        # Optional: if it cannot be loaded or set up the app carries on without it
+        try:
+            from history import History
+            hist = History(bp35a1.history_power,
+                           '%s_%s' % (bp35a1.manufacturer_code, bp35a1.production_number))
+            logger.info('History cache: %s', hist.status())
+        except Exception as e:
+            logger.exception(e)
+            hist = None
 
         # -- Monitoring loop --------------------------------------------------
         status('Start monitoring')
@@ -525,6 +535,19 @@ if __name__ == '__main__':
                 except Exception as e:
                     logger.exception(e)
                     retries += 1
+
+            # History cache – at most one request to the meter, when one is due.
+            # Nothing reads from the cache yet, and an error here must not disturb the monitoring above.
+            if hist:
+                try:
+                    event = hist.step()
+                    if event:
+                        logger.info('History %s: %s', event, hist.status())
+                        if mqtt_client and _mqtt_connected:
+                            mqtt_client.mqtt.publish('echonet/%s/history/status' % mqtt_client.device_id,
+                                                     ujson.dumps(hist.status()), retain=True)
+                except Exception as e:
+                    logger.exception(e)
 
             # Every 1 h – keep-alive ping and NTP re-sync for RTC drift
             if t % 3600 == 0:

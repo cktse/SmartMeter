@@ -65,7 +65,7 @@ Rules:
 One class, about 190 lines, with no imports from the rest of the project. It reads the time from `utime`, as the driver does.
 
 ```python
-h = History(fetch, meter_id, dir='/flash/hist', interval=120, guard=120, reserve_kb=64)
+h = History(fetch, meter_id, dir='/flash/hist', interval=30, guard=120, reserve_kb=64)
 
 h.get(date)     # the 48 counters of a past day, or None if the day is not cached
 h.step()        # called once per main loop iteration; makes at most one meter request
@@ -94,7 +94,7 @@ Returns the day from flash if it is stored. Otherwise it returns `None` and reme
 
 In order:
 
-1. **May a request go out?** Not if flash is full, not within `interval` seconds of the start of the last request (default 120 s), and not within `guard` seconds of midnight (default 120 s each side).
+1. **May a request go out?** Not if flash is full, not within `interval` seconds of the start of the last request (default 30 s), and not within `guard` seconds of midnight (default 120 s each side).
 2. **Which day?** The date a caller is waiting for, if the meter still has it and it is not stored. That date is taken once: if its request fails, the caller's next `get()` puts it first again. Otherwise the oldest day in the meter's window (the 99 days before today) that is not stored, found by walking forward from the oldest day and stopping at the first one missing. The oldest day is the next to leave the window, so it is the one that cannot wait.
 3. **Ask the meter**, using the number of days from that date to today. A failure is counted, and the day is tried again after the interval.
 4. **Did it run into midnight?** If the date changed during the request, or the time is now inside the guard, the answer is discarded, because there is no telling which day it is for.
@@ -105,7 +105,7 @@ It returns `None` if no request was made, and otherwise `(outcome, date, why)` w
 
 Consequences:
 
-- A full backfill is 99 requests over about 3.3 hours. After that there is one request a day, at about 00:02, for the day that has just ended.
+- A full backfill is 99 requests over about 50 minutes. After that there is one request a day, at about 00:02, for the day that has just ended.
 - When nothing is missing, `step()` looks again after one interval, not on every tick.
 - A request that starts just before the guard and runs into it is wasted. If it was for the oldest day in the window, that day is lost, because the meter no longer has it after midnight.
 
@@ -141,14 +141,16 @@ To come, in increment 4:
 
 ### 6.2 App (`apps/SMM.py`)
 
-To come, in increments 3b and 4:
+Done in increment 3b:
 
-- Build the cache after the meter has been joined, with the meter's manufacturer code and production number as its ID.
-- Call `h.step()` once per loop iteration, and publish `h.status()` when it reports that something happened.
-- For the monthly figure, ask the cache for the last meter reading day and pass its 00:00 counter to the driver:
+- The cache is built after the meter has been joined, with the meter's manufacturer code and production number as its ID. It uses the constructor defaults. Settings are not read from `SmartMeter.json`: passing a whole config block through to the constructor would let any key in that file reach the cache unchecked.
+- `hist.step()` is called once per loop iteration. When it reports that something happened, the event and `hist.status()` are logged, and the status is published if MQTT is connected.
+- The module is imported inside the same guarded block that builds the cache, so that even a failure to load it cannot stop the app.
+
+To come, in increment 4: for the monthly figure, ask the cache for the last meter reading day and pass its 00:00 counter to the driver:
 
 ```python
-day = h.get(reading_date)                 # None if that day is not cached
+day = hist.get(reading_date)              # None if that day is not cached
 baseline = day[0] if day else None
 (collect, power_kwh, cumulative_kwh) = bp35a1.monthly_power(baseline)
 ```
@@ -158,7 +160,7 @@ baseline = day[0] if day else None
 - Building the cache, `h.step()` and `h.get()` are each wrapped so that an error is logged and ignored. If the cache cannot be built, the app runs without it.
 - When `get()` has no answer the driver's existing path is used, so the monthly figures do not depend on the cache.
 - Inside the module, flash trouble is not raised: a record that cannot be read counts as missing, and a write that fails stops further fetching.
-- A history request uses the radio for a few seconds, like any other request. That delays the next polling cycle slightly, every two minutes during the first backfill and once a day after that.
+- A history request uses the radio for a few seconds, like any other request. That delays a polling cycle slightly, every 30 seconds during the first backfill and once a day after that.
 
 When the cache has no baseline:
 
@@ -193,7 +195,7 @@ Each step is pushed and observed before the next. The monthly figure keeps comin
 | 1 | Test harness (`spec-testing.md`) | `tests/`, `Makefile`, `utils/loganalyze.py` | `make test` against unchanged code | Done |
 | 2 | Driver: `E2` returns all counters, `history_power(day)` | `BP35A1.py` | Monthly figure unchanged | Code and tests done, device run to do |
 | 3a | The cache module | `history.py`, `tests/` | `make test` with a fake meter | Done 2026-12-29, 34 tests |
-| 3b | Wire the cache into the app, not yet used | `apps/SMM.py`, `Makefile` | Backfill completes, month files appear, a restart repeats nothing, status is published | To do |
+| 3b | Wire the cache into the app, not yet used | `apps/SMM.py`, `Makefile` | Backfill completes, month files appear, a restart repeats nothing, status is published | Running on the device since 2026-12-29. First hour: 26 days filed, 5 failed requests retried, none rejected, monitoring unaffected. Still to see: the end of the backfill, a restart, the status on MQTT |
 | 4 | Monthly figure uses the cached baseline | `BP35A1.py`, `apps/SMM.py` | `E5` and `E2` requests drop to about one a day, figure unchanged | To do |
 | 5 | Provisional values | `BP35A1.py`, `history.py`, `apps/SMM.py` | Match and mismatch counts in the status | To do |
 | 6 | Export: `hist2csv.py`, per-day publish | `utils/hist2csv.py`, `apps/SMM.py` | A CSV of stored days | To do |
@@ -215,19 +217,20 @@ What `tests/test_history.py` covers:
 
 To come with their increments: `monthly_power()` with and without a baseline, provisional values, `hist2csv.py`, export on request.
 
-On the device, by hand: compare request counts per property for 24 hours before and after increment 4, and the monthly figure across a restart and across a meter reading day.
+On the device, by hand: compare request counts per property for 24 hours before and after increment 4, and the monthly figure across a restart and across a meter reading day. From increment 3b on, the cache also writes `E5`, so the log analyser should count slow cycles by the half-hourly read: `--slow-epc EA`.
 
 ## 11. Known limits
 
 - **On a meter reading day the cache does not help** (section 6.2).
-- **A request that keeps failing is retried every interval without limit.** At the default that is at most 720 requests a day, half of what the current code sends.
+- **A request that keeps failing is retried every interval without limit.** At the default of 30 s that is up to 2,880 requests a day, twice what the current code sends for this block. It is still one short request per 30 s, and far below anything the radio limits.
 - **A clash that lasts holds the cache up.** If a stored day is the wrong one, the day next to it is rejected every time. Because the oldest missing day is asked for first, the days behind it are not fetched either. The `rejected` count in the status keeps rising. The remedy is manual: delete the month file and let it be fetched again.
 - **A gap in yesterday's data is never retried** (section 3).
 - **The driver's existing `E5` and `E2` path remains as the fallback**, with the midnight ambiguity noted in its own TODO.
 - **Month files hold raw counters only**, with no coefficient or unit.
 - **Counter wrap is not handled.** It would fail the "counters do not go down" check. At about 4,000 kWh a year it is decades away for this meter.
 - **The loop glue in `apps/SMM.py` is not covered by automated tests.**
-- **Not yet run under MicroPython.** `binascii.crc32`, `os.statvfs`, `os.listdir` and `struct` with a repeat count are to be confirmed on the device in increment 3b.
+- **This meter does not keep 99 days.** The protocol allows offsets up to 99, and the cache asks for all of them. On 2026-12-29 the meter answered every request for 74 to 99 days back with "no data" in all 48 slots, while 26 days back held real data. Those days are filed as empty and not asked for again, as designed, so the cost is one wasted request per empty day during the first backfill. How far back the meter really goes will show when the backfill reaches days with data.
+- **`stored` in the status counts empty days too.** A day filed with no readings at all is still a day that will not be asked for again.
 
 ## 12. Deferred
 
@@ -239,11 +242,16 @@ On the device, by hand: compare request counts per property for 24 hours before 
 | Deleting old months | Not needed for about 15 years at the measured capacity |
 | History by absolute date (`EC`, `ED`) | Removes the offset ambiguity, but returns 12 slots per read, so a day costs four requests where `E2` costs one |
 | Reading day logic in its own module | Would let the monthly calculation leave the driver |
+| Several properties in one request | Recommended by the operating guideline. Reading current and power together would halve the real-time traffic. It does not help the backfill, where each day needs its own offset write. The driver would have to parse replies with more than one property, and replies in which only some properties were answered |
 
 ## 13. Open questions
 
-1. **Backfill pace.** 120 s is half the current request rate for this block. It can be slower if the meter is known to throttle.
+1. **Backfill pace: settled at 30 s on 2026-12-29.** The interval is our own choice. No rule was found that sets a minimum:
+   - The official operating guideline for route B (low-voltage meters, chapter 11 "communication frequency") gives no number. It calls the link best-effort and recommends reducing load by reading several properties in one request. The wording was checked against the current edition on 2026-12-29.
+   - The hard limit is the radio's regulatory transmit-time limit, which the BP35A1 module enforces itself: it reports `EVENT 32` when the limit is reached and cancels sends until `EVENT 33`. No log to date contains either event, with the app sending about 15 requests a minute.
+   - The current code has sent the same pair of requests every 60 s for months, so 60 s is proven on this meter. A shorter interval is a matter of leaving room for the real-time polling, not of a protocol limit.
 2. **How provisional values are held** (section 8).
+3. **How many days the meter keeps.** Once the first backfill shows it, decide whether to ask only that far back.
 
 ## 14. Changes by file
 
