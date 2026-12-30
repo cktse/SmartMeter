@@ -266,6 +266,7 @@ The single-property methods `instantaneous_amperage()` and `instantaneous_power(
 
 | Item | Note |
 |---|---|
+| The hourly ping has one attempt | `skPing()` sends one `SKPING` and waits 60 s for `EPONG`. No answer raises, and the app resets the device to force a rejoin, which is intended. On 2026-12-29 two of nine pings (22:00 and 00:00) got no answer although a read had succeeded two seconds earlier, so a lost ping or pong is the likely cause. Each cost about two minutes without readings. A third ping, at 01:00 on 2026-12-30, failed for a real reason: 19 sends in a row had failed since 00:57, and after the restart it took five scans to find the meter again, with readings back at 01:04. Over the 22-hour run 23 of 26 pings were answered. A second attempt before giving up would tell a lost packet from a lost session |
 | Reset threshold after the fail-fast change | `max_retries = 30` in `apps/SMM.py` counts consecutive failures. A failed send now takes about a second, so 30 in a row take about 5 minutes in a radio outage, where they used to take about 30 |
 | `skLL64()` accepts any line as the address | It takes the first non-empty line it reads, which is how a stray `OK` became the meter's address on 2026-12-23. The cause is removed at the source, so the function is left as it is |
 | `utils/protocol_spec.py` history branch | Decodes from the whole frame where it should use the property data, so the day offset and the 48 values it prints are wrong |

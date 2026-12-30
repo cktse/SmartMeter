@@ -100,6 +100,54 @@ class ChargeTest(unittest.TestCase):
         self.assertEqual(charge.tepco('60', 300, month), before + 300)
         self.assertEqual(charge._db.json_files, TEPCO_FILES)                 # the file list is known again
 
+    # -- accept(): a candidate for one of the data files, as used by config push ---------
+
+    def candidate(self, text):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        path = os.path.join(tmp, 'candidate.new')
+        with open(path, 'wb') as f:
+            f.write(text)
+        return path
+
+    def test_accept_usable_candidate_and_reload_at_the_next_calculation(self):
+        charge.tepco('60', 300, (2027, 1))
+        with open('tepco_b.json', 'rb') as f:
+            path = self.candidate(f.read())
+        charge._db.accept('tepco_b.json', path, '60')
+        self.assertIsNone(charge._db.json_files)                 # the next calculation reads the files again
+
+    def test_accept_refuses_a_tariff_file_without_rates(self):
+        before = charge.tepco('60', 300, (2027, 1))
+        with self.assertRaises(Exception):
+            charge._db.accept('tepco_b.json', self.candidate(b'{"default": {}}'), '60')
+        self.assertEqual(charge._db.json_files, TEPCO_FILES)     # nothing to reload: the file in use is untouched
+        self.assertEqual(charge.tepco('60', 300, (2027, 1)), before)
+
+    def test_accept_refuses_adjustments_without_the_month_in_use(self):
+        charge.tepco('60', 300, (2027, 1))
+        with self.assertRaises(Exception):
+            charge._db.accept('nencho_saiene.json',
+                              self.candidate(b'{"2026-01": {"nencho": -1.0, "saiene": 3.98}}'), '60')
+
+    def test_accept_refuses_adjustments_of_the_wrong_shape(self):
+        charge.tepco('60', 300, (2027, 1))
+        with self.assertRaises(Exception):
+            charge._db.accept('nencho_saiene.json', self.candidate(b'{"2027-01": 5, "default": {}}'), '60')
+
+    def test_accept_refuses_a_plan_without_the_contracted_amperage(self):
+        charge.tepco('60', 300, (2027, 1))
+        with open('tepco_b.json', 'rb') as f:
+            path = self.candidate(f.read())
+        with self.assertRaises(Exception):
+            charge._db.accept('tepco_b.json', path, '75')
+
+    def test_accept_before_the_calculator_has_been_used(self):
+        with open('tepco_b.json', 'rb') as f:
+            path = self.candidate(f.read())
+        with self.assertRaises(Exception):
+            charge._db.accept('tepco_b.json', path, '60')
+
     # -- negative: known defects, recorded as they behave today --------------
 
     def test_missing_fuel_adjustment_is_silently_zero(self):

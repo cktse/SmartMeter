@@ -42,6 +42,13 @@ class CalcCharge:
         # a data file was replaced: forget the cached key so the next load reads the files again
         self.json_files = None
 
+    def accept(self, name, path, contract):
+        # A candidate, at path, for the data file `name` (config push). Raises if no charge can be calculated
+        # with it in place of that file. Otherwise the files are read again at the next calculation.
+        files = [path if json_file == name else json_file for json_file in self.json_files]
+        CalcCharge(files, self.month).calc_charge(contract, 100)
+        self.invalidate()
+
     def calc_charge(self, contract, usage):
         # TODO: usage may also be a list of hourly usage
         if isinstance(usage, list):

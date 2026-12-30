@@ -47,6 +47,8 @@ calendar_file = '/flash/calendar.json'   # 検針日カレンダー
 collect_default = None         # Fixed meter reading day from SmartMeter.json
 collect_year = None            # Year the collect_date list was built for
 hist         = None            # History cache, optional: the app runs without it
+config_sync  = None            # Config push over MQTT, optional: the app runs without it
+config_prefix = 'echonet/config'   # Topic prefix of the pushed data files (mqtt.config_prefix)
 
 # ---------------------------------------------------------------------------
 # Colormap (tab10) — identical to original
@@ -157,6 +159,12 @@ def publish_MQTT(values):
         if not _mqtt_connected:
             mqtt_client.mqtt.connect()
             utime.sleep(1)
+            if config_sync:
+                # subscribe for pushed config files
+                try:
+                    mqtt_client.mqtt.subscribe(config_prefix + '/+')
+                except Exception as e:
+                    logger.warning('Config push not available: %s', e)
             mqtt_client.publish_discovery()
             _mqtt_connected = True
 
@@ -187,6 +195,19 @@ def load_collect_date(year):
         collect_date = [int(collect_default)] * 13
     logger.info('collect_date for %d: %s', year, collect_date)
     return collect_date
+
+def accept_calendar(name, path):
+    """Config push: a candidate calendar file at path. Raises if it cannot be used.
+    Otherwise the reading days are rebuilt, once the candidate has taken the calendar's place."""
+    global collect_year
+    with open(path) as f:
+        collect_date = ujson.load(f)['collect_date']
+    for key, day in collect_date.items():
+        month = int(key[5:])                        # raises on a key that is not YYYY-MM
+        if len(key) != 7 or key[4] != '-' or not key[:4].isdigit() or not 1 <= month <= 12 \
+                or not isinstance(day, int) or not 1 <= day <= 28:
+            raise ValueError('bad reading day %s: %s' % (key, day))
+    collect_year = None                             # no year matches: the 60 s block rebuilds the list
 
 def billing_month(collect_date):
     """(year, month) whose rates apply to the usage being counted: the month of the upcoming reading day."""
@@ -412,6 +433,13 @@ if __name__ == '__main__':
         charge_func = eval('charge.{}'.format(config['charge_func']))
         logger.info('charge function: %s', charge_func.__name__)
 
+        # One charge calculation before the loop: it shows whether the tariff files are usable, and after it
+        # the calculator knows which files it uses, which are the ones config push accepts
+        try:
+            charge_func(config['contract_amperage'], 0, billing_month(config['collect_date']))
+        except Exception as e:
+            logger.exception(e)
+
         if 'ambient' in config:
             import ambient
             ambient_client = ambient.Ambient(
@@ -454,6 +482,21 @@ if __name__ == '__main__':
                         mqtt.server,
                         mqtt.port,
                         mqtt.user)
+
+            # -- Config push ------------------------------------------------------
+            # Optional: if it cannot be set up the app carries on without it
+            try:
+                from configsync import ConfigSync
+                # which files may be pushed, and what checks each one: the calendar, and the calculator's files
+                rules = {calendar_file.rsplit('/', 1)[-1]: accept_calendar}
+                for name in charge._db.json_files:
+                    rules[name] = lambda name, path: charge._db.accept(name, path, config['contract_amperage'])
+                config_sync = ConfigSync(rules)
+                mqtt.set_callback(config_sync.receive)
+                config_prefix = config['mqtt'].get('config_prefix', config_prefix)
+            except Exception as e:
+                logger.exception(e)
+                config_sync = None
 
         # -- History cache ----------------------------------------------------
         # Optional: if it cannot be loaded or set up the app carries on without it
@@ -551,6 +594,22 @@ if __name__ == '__main__':
                         if mqtt_client and _mqtt_connected:
                             mqtt_client.mqtt.publish('echonet/%s/history/status' % mqtt_client.device_id,
                                                      ujson.dumps(hist.status()), retain=True)
+                except Exception as e:
+                    logger.exception(e)
+
+            # Config push – take a data file waiting on the MQTT socket, then check and apply what has arrived.
+            # An error here must not disturb the monitoring above.
+            if config_sync and _mqtt_connected:
+                try:
+                    mqtt_client.mqtt.check_msg()
+                    handled = config_sync.step()
+                    if handled:
+                        logger.info('Config %s', handled)
+                        mqtt_client.mqtt.publish('echonet/%s/config/status' % mqtt_client.device_id,
+                                                 ujson.dumps(config_sync.results), retain=True)
+                except OSError as e:
+                    logger.warning('MQTT connection failed, will try to re-connect: %s', e)
+                    _mqtt_connected = False
                 except Exception as e:
                     logger.exception(e)
 

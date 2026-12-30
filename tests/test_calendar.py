@@ -118,6 +118,41 @@ class LoadCollectDateTest(unittest.TestCase):
         utime.set_clock(2026, 3, 4, 12, 0)
         self.assertEqual(SMM.billing_month(dates), (2026, 4))
 
+    # -- accept_calendar(): a candidate calendar, as used by config push -------------------
+
+    def candidate(self, text):
+        path = os.path.join(self.tmp, 'calendar.json.new')
+        with open(path, 'wb') as f:
+            f.write(text)
+        return path
+
+    def test_accept_calendar_has_the_reading_days_rebuilt(self):
+        saved = SMM.collect_year
+        self.addCleanup(setattr, SMM, 'collect_year', saved)
+        SMM.collect_year = 2026
+        with open(os.path.join(DATA, 'calendar.json'), 'rb') as f:
+            SMM.accept_calendar('calendar.json', self.candidate(f.read()))
+        self.assertIsNone(SMM.collect_year)              # no year matches: the 60 s block rebuilds the list
+        SMM.collect_year = 2026
+        SMM.accept_calendar('calendar.json', self.candidate(b'{"collect_date": {}}'))    # no months yet is usable
+        self.assertIsNone(SMM.collect_year)
+
+    def test_accept_calendar_refuses_what_cannot_be_used(self):
+        saved = SMM.collect_year
+        self.addCleanup(setattr, SMM, 'collect_year', saved)
+        SMM.collect_year = 2026
+        for text in (b'{"collect_base": 2}',                                # no reading days
+                     b'{"collect_date": [3, 5, 3]}',                        # not keyed by month
+                     b'{"collect_date": {"2027-13": 5}}',                   # no such month
+                     b'{"collect_date": {"2027/01": 5}}',
+                     b'{"collect_date": {"January": 5}}',
+                     b'{"collect_date": {"2027-01": 0}}',                   # no such day
+                     b'{"collect_date": {"2027-01": 29}}',
+                     b'{"collect_date": {"2027-01": "5th"}}'):
+            with self.assertRaises(Exception, msg=text):
+                SMM.accept_calendar('calendar.json', self.candidate(text))
+            self.assertEqual(SMM.collect_year, 2026, text)   # nothing is rebuilt
+
     # -- negative: a calendar that cannot be used must not stop the device -----
 
     def test_no_calendar_file(self):
