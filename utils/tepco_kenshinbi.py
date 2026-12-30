@@ -242,13 +242,12 @@ def main(argv=None) -> int:
         months = {**earlier, **months}
 
     # Merge into the existing calendar, if any: months no longer published are kept
-    existing, existing_text = {}, None
+    existing = {}
     if calfile is not None:
         try:
             print('INFO: reading json from:', calfile)
             with open(calfile, encoding='utf-8') as f:
-                existing_text = f.read()
-            existing = json.loads(existing_text)
+                existing = json.load(f)
         except FileNotFoundError:
             print('Warning: file not found:', calfile)
     merged = {**existing.get('collect_date', {}), **months}
@@ -257,11 +256,8 @@ def main(argv=None) -> int:
 
     print('INFO: writing json to:', calfile_new)
     with open(calfile_new, 'w', encoding='utf-8') as f:
-        if merged == existing.get('collect_date') and cal['collect_base'] == existing.get('collect_base'):
-            f.write(existing_text)      # nothing new: keep the file byte for byte, so the device is not asked to rewrite it
-        else:
-            json.dump(cal, f, indent=2, ensure_ascii=False, sort_keys=True)
-            f.write('\n')
+        json.dump(cal, f, indent=2, ensure_ascii=False, sort_keys=True)
+        f.write('\n')
     return 0
 
 

@@ -13,6 +13,7 @@ import utime
 
 import baseline
 import BP35A1
+import samedata
 import SMM
 import tepco_kenshinbi
 
@@ -233,13 +234,15 @@ class ScraperTest(unittest.TestCase):
         self.assertEqual(len(result['collect_date']), 25)
         self.assertNotEqual(result['last_updated'], 'earlier')
 
-    def test_unchanged_data_gives_an_identical_file(self):
-        # so that a weekly refresh does not make the device rewrite its copy
+    def test_unchanged_data_differs_only_in_its_timestamp(self):
+        # the scraper stamps every run; refresh.sh then keeps the old file, because the data is the same
         existing = os.path.join(DATA, 'calendar.json')
         code, _, _ = self.run_scraper('2', existing, self.out, '--url', url(os.path.join(PAGES, 'calendar.html')))
         self.assertEqual(code, 0)
-        with open(existing, 'rb') as a, open(self.out, 'rb') as b:
-            self.assertEqual(a.read(), b.read())
+        with open(existing, encoding='utf-8') as f:
+            before = json.load(f)
+        self.assertNotEqual(self.load()['last_updated'], before['last_updated'])
+        self.assertEqual(samedata.main([existing, self.out]), 0)
 
     def test_previous_year_page_missing(self):
         only = os.path.join(self.tmp, 'pages')

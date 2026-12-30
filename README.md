@@ -183,7 +183,7 @@ make refresh          # runs utils/refresh.sh: scrapes all three, keeps the prev
 make                  # copies the refreshed json from utils/ into the staging root
 ```
 
-`refresh.sh` is deliberately conservative: each JSON is only rotated out when the scraper that produced its replacement exited cleanly, so a web site redesign leaves you with stale-but-valid data rather than an empty file. It also prints a `diff -c` of what changed, which is worth eyeballing before pushing anything to the device. Edit the top of the script to match your own plan and district code (`COLLECT_BASE`).
+`refresh.sh` is deliberately conservative: each JSON is only rotated out when the scraper that produced its replacement exited cleanly, so a web site redesign leaves you with stale-but-valid data rather than an empty file. A file is also left untouched when the scraper brought nothing new (same data, only a newer timestamp). It also prints a `diff -c` of what changed, which is worth eyeballing before pushing anything to the device. Edit the top of the script to match your own plan and district code (`COLLECT_BASE`).
 
 The individual scrapers can also be run by hand from `utils/`:
 

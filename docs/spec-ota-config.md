@@ -312,7 +312,7 @@ Each step is pushed and observed before the next one starts, and each starts on 
 | 3 | Rolling calendar: scraper output, list builder, year change | `utils/tepco_kenshinbi.py`, `utils/refresh.sh`, `apps/SMM.py`, `Makefile`, `README.md` | Correct reading days after 1 January | Done 2026-12-28. The device loads `calendar.json`. The year change on 1 January 2027 has not been seen yet |
 | 4a | `apply()` and `CalcCharge.invalidate()`, not yet used | `configsync.py`, `chargedb.py`, `tests/` | `make test` | Done 2026-12-29 |
 | 4b | `ConfigSync` with a rule table, the two actions, and the scaffolding in the app: charge call before the loop, subscribe, `check_msg()` and `step()` in the loop | `configsync.py`, `chargedb.py`, `apps/SMM.py`, `Makefile`, `tests/` | A file published to the broker is applied and shown in the status | Done 2026-12-30 and confirmed on the device the same day with files published by `mosquitto_pub`: an identical calendar and identical tariff files gave `unchanged`, garbage gave `rejected: not JSON`, an empty message gave `rejected: empty`, a name without a rule was dropped silently, and a changed `nencho_saiene.json` gave `ok`. For that one the log shows the trial calculation on `/flash/nencho_saiene.json.new`, and the files read again at the next 60 s block, ten seconds later. Monitoring ran every scheduled cycle throughout. Still to see: a changed calendar, and the replay of all files at a restart |
-| 5a | Same-data comparison: `samedata.py`, `refresh.sh` keeps the old file when the data is the same, the calendar scraper's own rule removed | `utils/samedata.py`, `utils/refresh.sh`, `utils/tepco_kenshinbi.py`, `tests/` | A re-run of `make refresh` with no new data leaves all three files untouched | To do |
+| 5a | Same-data comparison: `samedata.py`, `refresh.sh` keeps the old file when the data is the same, the calendar scraper's own rule removed | `utils/samedata.py`, `utils/refresh.sh`, `utils/tepco_kenshinbi.py`, `tests/` | A re-run of `make refresh` with no new data leaves all three files untouched | Code and tests done 2026-12-30. A real `make refresh` with no new data is still to be run |
 | 5b | Green: the other `refresh.sh` changes, package file, the checks in 10.3 | `utils/refresh.sh`, `utils/smartmeter_package.example.yaml` | Weekly refresh with no manual step | To do |
 
 Increment 2 fixes a defect that exists today and does not depend on MQTT. Without it a device that is not restarted keeps the rates of the month in which it started.
@@ -344,7 +344,7 @@ Done with increments 4a and 4b:
 
 The app's scaffolding (subscribe, `check_msg()`, the status publish) is not covered.
 
-To come with increment 5a: `samedata.py`. The same data with a different timestamp, at the top level and inside `default`, is the same. A changed value, an added month, a removed month, and a file that is not JSON are not. The calendar scraper's test for an identical file on unchanged data goes, and its merge tests stay.
+Done with increment 5a, in `tests/test_samedata.py`. `samedata.py`: the same data with a different timestamp is the same, for all three files, whether the timestamp sits at the top or under `default`, and whatever the layout of the text. Not the same: a changed value, an added month, a removed month, a changed rate table, a file that is not JSON, a missing file. `refresh.sh` is run with stand-ins for the three scrapers, which would otherwise fetch from the utility web sites: with no new data every file is left byte for byte as it was, with new data the file is replaced and the previous one kept as `old_`, a failed scraper keeps the file, and a first run without a current file works. The calendar scraper's test for an identical file on unchanged data is replaced by one that expects a new timestamp and the same data.
 
 On device, by hand, with the broker tools on the development machine:
 
@@ -367,7 +367,7 @@ Publish a file as it is on the device and expect `unchanged`. Publish a changed 
 - **Giving `ConfigSync` the `config` dictionary** was considered on 2026-12-30 for passing settings to actions, and parked until the reading day logic is sorted out. The one value an action needs today, the contracted amperage, is passed by the app in the rule table. A plan table in `charge.py` would give both properly (section 13.2).
 - **The data files grow without limit.** The scraper merges new months and never drops old ones. `nencho_saiene.json` holds every month since 2024-06 and is about 2 KB, against a limit of 8 KB.
 - **The loop glue in `apps/SMM.py` is not covered by automated tests**, because the app is a single script under `if __name__ == '__main__'`.
-- **The Home Assistant package and `refresh.sh` are not covered by automated tests.** The checks in 10.3 are manual.
+- **The Home Assistant package is not covered by automated tests,** and `refresh.sh` only for its rotation rule, with stand-in scrapers. The checks in 10.3 are manual.
 - **The scripts on the Green are a deployed copy of `utils/`.** Nothing keeps `/config/smartmeter/` in step with the repository.
 - **The 60 s limit on `shell_command` is fixed.**
 - **The reading day logic stays in the radio driver**, and `charge.py` keeps four near-identical wrappers selected by `eval()`. Both are kept on purpose under the constraint in section 2.
@@ -430,7 +430,7 @@ Decided:
 | `chargedb.py` | Add `invalidate()` and `accept()` | Done (4a, 4b) |
 | `apps/SMM.py`, `Makefile` | One charge call before the loop, `accept_calendar()`, the rule table and `ConfigSync` built in a guarded block, subscribe in `publish_MQTT()`, `check_msg()`, `step()` and status publish in the loop. `configsync.py` pushed to the device | Done (4b), not yet on the device |
 | `utils/refresh.sh` | Optional file name, change to its own directory, `${PYTHON:-python3}`, keep the old file when the data is the same | Increment 5 |
-| `utils/samedata.py` (new) | Compare two JSON files with every `last_updated` entry removed | Increment 5a |
-| `utils/tepco_kenshinbi.py` | Remove its own rule for writing the existing file back when nothing is new | Increment 5a |
+| `utils/samedata.py` (new) | Compare two JSON files with every `last_updated` entry removed | Done (5a) |
+| `utils/tepco_kenshinbi.py` | Remove its own rule for writing the existing file back when nothing is new | Done (5a) |
 | `utils/smartmeter_package.example.yaml` (new) | Shell commands and automation for the Green | Increment 5 |
 | `BP35A1.py`, `charge.py`, `mqtt.py` | No change from this spec | |
