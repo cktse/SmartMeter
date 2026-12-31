@@ -280,6 +280,31 @@ class AppRulesTest(unittest.TestCase):
         self.assertTrue(result.startswith('rejected: '), result)
         self.assertEqual(SMM.collect_year, 2026)
 
+    def restamped(self, name):
+        """The file on flash with a new timestamp, as the Home Assistant host publishes it after a refresh."""
+        data = json.loads(self.read(name).decode())
+        data['default']['last_updated'] = '2099-01-01 00:00:00+09:00'
+        return json.dumps(data).encode()
+
+    def test_two_tariff_files_one_after_the_other(self):
+        # the weekly refresh publishes the files seconds apart, with no charge calculation in between.
+        # Seen on the device on 2026-12-31: the second was rejected with "'NoneType' object isn't iterable"
+        self.charge()
+        self.use()
+        self.assertEqual(self.push('tepco_b.json', self.restamped('tepco_b.json')), [('tepco_b.json', 'ok')])
+        self.assertEqual(self.push('nencho_saiene.json', self.restamped('nencho_saiene.json')),
+                         [('nencho_saiene.json', 'ok')])
+        self.assertGreater(self.charge(), 0)
+
+    def test_two_tariff_files_replayed_together(self):
+        # at a connect both arrive before step() runs
+        self.charge()
+        self.use()
+        for name in self.TARIFF:
+            self.sync.receive(('echonet/config/' + name).encode(), self.restamped(name))
+        self.assertEqual(self.sync.step(), [('nencho_saiene.json', 'ok'), ('tepco_b.json', 'ok')])
+        self.assertGreater(self.charge(), 0)
+
     def test_broken_tariff_file_on_flash_is_repaired_by_a_push(self):
         # the device started with an unusable file: its first charge calculation failed
         good = self.read('tepco_b.json')

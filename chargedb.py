@@ -9,16 +9,18 @@ class CalcCharge:
         self.json_files = None
         self.month = None
         self.db = {}
+        self.loaded = False     # self.db holds what the files say for self.month
         if json_files is not None:
             self.db = self.load_charge_db(json_files, month)
 
     def load_charge_db(self, json_files, month=None):
         # return cached db if no key change
-        if self.json_files == json_files and self.month == month:
+        if self.loaded and self.json_files == json_files and self.month == month:
             return self.db
 
         self.json_files = json_files
         self.month = month
+        self.loaded = False
 
         if month is None:
             month = utime.localtime()
@@ -36,11 +38,12 @@ class CalcCharge:
                 else:
                     self.db.update(ts[key])  # will throw if neither default nor key exists
 
+        self.loaded = True
         return self.db
 
     def invalidate(self):
-        # a data file was replaced: forget the cached key so the next load reads the files again
-        self.json_files = None
+        # a data file was replaced: the next load reads the files again. Which files and month stay known.
+        self.loaded = False
 
     def accept(self, name, path, contract):
         # A candidate, at path, for the data file `name` (config push). Raises if no charge can be calculated

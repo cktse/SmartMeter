@@ -97,8 +97,8 @@ class ChargeTest(unittest.TestCase):
 
         self.assertEqual(charge.tepco('60', 300, month), before)             # still the rates read earlier
         charge._db.invalidate()
+        self.assertEqual(charge._db.json_files, TEPCO_FILES)                 # the file list survives
         self.assertEqual(charge.tepco('60', 300, month), before + 300)
-        self.assertEqual(charge._db.json_files, TEPCO_FILES)                 # the file list is known again
 
     # -- accept(): a candidate for one of the data files, as used by config push ---------
 
@@ -115,13 +115,23 @@ class ChargeTest(unittest.TestCase):
         with open('tepco_b.json', 'rb') as f:
             path = self.candidate(f.read())
         charge._db.accept('tepco_b.json', path, '60')
-        self.assertIsNone(charge._db.json_files)                 # the next calculation reads the files again
+        self.assertFalse(charge._db.loaded)                      # the next calculation reads the files again
+        self.assertEqual(charge._db.json_files, TEPCO_FILES)     # and the calculator still knows which they are
+
+    def test_accept_again_before_the_next_calculation(self):
+        # two files replaced in a row: the second check must not depend on a calculation in between
+        charge.tepco('60', 300, (2027, 1))
+        for name in TEPCO_FILES:
+            with open(name, 'rb') as f:
+                charge._db.accept(name, self.candidate(f.read()), '60')
+        self.assertEqual(charge.tepco('60', 300, (2027, 1)),
+                         chargedb.CalcCharge(TEPCO_FILES, (2027, 1)).calc_charge('60', 300))
 
     def test_accept_refuses_a_tariff_file_without_rates(self):
         before = charge.tepco('60', 300, (2027, 1))
         with self.assertRaises(Exception):
             charge._db.accept('tepco_b.json', self.candidate(b'{"default": {}}'), '60')
-        self.assertEqual(charge._db.json_files, TEPCO_FILES)     # nothing to reload: the file in use is untouched
+        self.assertTrue(charge._db.loaded)                       # nothing to reload: the file in use is untouched
         self.assertEqual(charge.tepco('60', 300, (2027, 1)), before)
 
     def test_accept_refuses_adjustments_without_the_month_in_use(self):
