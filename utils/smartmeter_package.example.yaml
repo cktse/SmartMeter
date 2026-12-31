@@ -1,20 +1,30 @@
 # Home Assistant package: refresh the SmartMeter data files once a week and push them to the device over MQTT.
 # See docs/spec-ota-config.md, section 10.
 #
+# The Home Assistant configuration folder has two names, depending on where you look from:
+#   - inside Home Assistant, where the shell commands below run, it is /config
+#   - over ssh it depends on the ssh add-on: it may be /config, /homeassistant or /root/config
+# <config> below stands for the path as seen over ssh.
+#
 # Install on the Home Assistant host (the SmartMeter repository is the source of the scripts):
-#   1. Create /config/smartmeter/ on the host, owned by the user you ssh in as (here hassio), from a root session:
-#        mkdir -p /config/smartmeter && chown -R hassio /config/smartmeter
+#   1. Create <config>/smartmeter/ on the host, owned by the user you ssh in as (here hassio), from a root session:
+#        mkdir -p <config>/smartmeter && chown -R hassio <config>/smartmeter
 #      then from the SmartMeter repository:
-#        make deploy-ha HA=hassio@homeassistant.local:/config/smartmeter
+#        make deploy-ha HA=hassio@homeassistant.local:<config>/smartmeter
 #      This copies refresh.sh, samedata.py and the three scrapers, with a VERSION file naming the commit.
 #      Run it again whenever one of those scripts changes.
-#   2. Once only, copy the current data files there as the starting point:
-#        scp utils/tepco_b.json utils/nencho_saiene.json utils/calendar.json hassio@homeassistant.local:/config/smartmeter/
-#      From then on the host refreshes them, and its copies are the live ones.
-#   3. Copy this file to /config/packages/smartmeter.yaml. Packages are enabled in configuration.yaml with:
+#   2. Optional, once: copy nencho_saiene.json there, to keep the fuel adjustments of earlier months:
+#        scp utils/nencho_saiene.json hassio@homeassistant.local:<config>/smartmeter/
+#      The first refresh creates any file that is missing. A file created that way holds only what the
+#      utility's page shows today, which is all the device needs.
+#   3. Copy this file to <config>/smartmeter/smartmeter.yaml. The name must be plain (lower-case letters, digits,
+#      underscores): it becomes the package's name. Then tell Home Assistant to read the .yaml files in that
+#      folder as packages, in configuration.yaml. `packages` goes under `homeassistant:`, not at the left margin:
 #        homeassistant:
-#          packages: !include_dir_named packages
-#   4. Restart Home Assistant.
+#          packages: !include_dir_named smartmeter
+#   4. Check the configuration, then reload "All YAML configuration" (Developer Tools, YAML). "Reload Core" is
+#      not enough: it does not load what a package contains. If Home Assistant has never had a shell_command
+#      before, restart it instead: the shell command integration is only loaded at start-up.
 #
 # The topic prefix below must match mqtt.config_prefix in the device's SmartMeter.json (default echonet/config).
 # The file list must be the files the device uses: it ignores any other name.

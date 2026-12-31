@@ -232,20 +232,22 @@ Decided: the built-in `shell_command` integration runs the scrapers, and the `mq
 
 The scripts run on the Green from `/config/smartmeter/`: `refresh.sh`, `samedata.py` and the three scrapers. They use the standard library only, so nothing is installed.
 
+**The configuration folder has two names.** Inside Home Assistant, where the shell commands run, it is `/config`, and that is the path in the package file. Over ssh the same folder appears where the ssh add-on mounts it, which can be `/config`, `/homeassistant` or, on the Green this was first installed on, `/root/config`. `<config>` below stands for the path as seen over ssh. That the shell commands find the scripts under `/config/smartmeter/` is one of the checks in section 10.3.
+
 **This repository is the source of the scripts, and the Green holds a deployed copy.** The tests are here, so a fix is made here and then deployed:
 
 ```
-make deploy-ha HA=root@homeassistant.local:/config/smartmeter
+make deploy-ha HA=<user>@homeassistant.local:<config>/smartmeter
 ```
 
 - It copies the five scripts over ssh, and nothing else. It never copies the JSON data, so it cannot overwrite what the Green has refreshed.
 - It writes a `VERSION` file beside them naming the commit they come from, and refuses to run while any of the five has uncommitted changes, so that the stamp is true.
 - The destination has no default. `SCP` can be set to `scp -O` for an ssh server without sftp.
 - Settings that belong to one machine (`HA`, `SCP` with a key file) go in `local.mk`, which the Makefile reads if it exists and git ignores. With `HA` set there, `make deploy-ha` needs no argument.
-- The folder on the Green has to be writable by the user that ssh logs in as. With the Advanced SSH & Web Terminal add-on a scripted connection stays the configured user and does not become root, so the folder is handed to that user once, from a root session: `mkdir -p /config/smartmeter && chown -R <user> /config/smartmeter`. Home Assistant runs the scripts as root, which can use the folder whoever owns it. Ownership is not recorded in the snapshot, so a restore may need the `chown` again.
+- The folder on the Green has to be writable by the user that ssh logs in as. With the Advanced SSH & Web Terminal add-on a scripted connection stays the configured user and does not become root, so the folder is handed to that user once, from a root session: `mkdir -p <config>/smartmeter && chown -R <user> <config>/smartmeter`. Home Assistant runs the scripts as root, which can use the folder whoever owns it. Ownership is not recorded in the snapshot, so a restore may need the `chown` again.
 - First run against the Green on 2026-12-31: the five scripts and `VERSION` were copied, using `scp -O`.
 
-**The data files in `/config/smartmeter/` are the live copies** once the weekly refresh runs. They are put there once, from `utils/`, as a starting point. The copies in this repository's `utils/` then only serve the first `make push` of a device, and go stale otherwise.
+**The data files in `/config/smartmeter/` are the live copies** once the weekly refresh runs. They do not have to be put there first: each scraper builds its file from nothing when there is none, and `refresh.sh` moves it into place. Only `nencho_saiene.json` is worth copying over once from `utils/`, because the scraper merges into what is there and a file built from nothing holds only the months the utility's page shows today, where the copy here goes back to 2024-06. The device needs only the current billing month. The first publish from the Green gives `ok` and not `unchanged` for a file it built itself, since at least the timestamp differs from the device's copy. The copies in this repository's `utils/` then only serve the first `make push` of a device, and go stale otherwise.
 
 **Everything under `/config` is recorded by the Home Assistant configuration repository** (`hass-config-tokyo`), which is a snapshot committed by hand from the Green from time to time. So the deployed scripts, the package file and the data are versioned there without any further step, though only as often as a snapshot is taken. A script changed directly on the Green shows up in the next snapshot's diff and has to be brought back here.
 
@@ -265,7 +267,16 @@ refresh.sh <name>     # refresh only that file, for example: refresh.sh calendar
 
 ### 10.2 Home Assistant configuration
 
-The repository carries this as an example package file, `utils/smartmeter_package.example.yaml`, to be placed in `/config/packages/`. Its header lists the install steps. It has not been loaded by a Home Assistant yet:
+The repository carries this as an example package file, `utils/smartmeter_package.example.yaml`. Its header lists the install steps. On the Green it sits with the scripts, as `/config/smartmeter/smartmeter.yaml`, and `configuration.yaml` reads that folder's `.yaml` files as packages:
+
+```yaml
+homeassistant:
+  packages: !include_dir_named smartmeter
+```
+
+Loaded on the Green on 2026-12-31: the configuration check passes and both shell commands appear. Three things came up on the way. `packages` has to be under `homeassistant:`, since at the left margin it is taken for an integration and rejected. The file name becomes the package name and must be a plain name, so the `.example` part has to go. And "Reload Core" does not load what a package contains: "All YAML configuration" does, or a restart.
+
+The package:
 
 ```yaml
 shell_command:
@@ -311,8 +322,10 @@ automation:
 
 ### 10.3 To verify on the Green before building on this
 
-1. **`python3` is on the path inside the `homeassistant` container.** The documentation only says that the available tools are those in the container image. A `shell_command` running `which python3` settles it.
-2. **`refresh.sh` runs under the container's shell.** It passes when run with `sh` on the development machine, which is not the same shell. It uses `diff -c` to show what changed. The diff is informational and its failure does not stop the script, but the option may not exist there.
+A first `shell_command` needs a restart of Home Assistant, not a reload: the integration is not loaded, and its reload option does not appear, until one exists at start-up. Later changes, including a newly added package, are picked up by reloading "All YAML configuration". Seen on the Green on 2026-12-31.
+
+1. **The scripts are found at `/config/smartmeter/` from inside Home Assistant, and `python3` is on the path there.** Confirmed on the Green on 2026-12-31: a shell command running `ls && pwd` starts in `/config`, and `which python3` gives `/usr/local/bin/python3`. The path over ssh is not evidence for the first, since it is a different container.
+2. **`refresh.sh` runs under the container's shell.** Confirmed on the Green on 2026-12-31 for `calendar.json`: the scraper fetched both fiscal-year pages and the file was created. One fault showed: the container's `diff` (BusyBox) has no `-c` option and printed its usage text. It was harmless, since the diff is only informational, and the script now uses `diff -u`, which both that `diff` and the one on the development machine accept. On a first run, with no current file, `diff` and the first `mv` each report the missing file, which is expected.
 3. **JSON passes through the payload template unchanged.** The documentation says the payload must be a string and does not say what happens when a template renders text that looks like a dict. Publish one file and compare it with the device status `crc32`. If the text is altered, the fallback is the `file.read_file` action followed by `to_json`, which needs the directory in `allowlist_external_dirs`.
 4. **Each scraper finishes well inside 60 s** when run from the Green.
 

@@ -36,7 +36,7 @@ rotate() {
         echo "$1: no new data, kept as it is"
         rm "new_$1"
     else
-        diff -c "$1" "new_$1"
+        diff -u "$1" "new_$1"
         mv "$1" "old_$1"
         mv "new_$1" "$1"
     fi
