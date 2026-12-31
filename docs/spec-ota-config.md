@@ -241,6 +241,9 @@ make deploy-ha HA=root@homeassistant.local:/config/smartmeter
 - It copies the five scripts over ssh, and nothing else. It never copies the JSON data, so it cannot overwrite what the Green has refreshed.
 - It writes a `VERSION` file beside them naming the commit they come from, and refuses to run while any of the five has uncommitted changes, so that the stamp is true.
 - The destination has no default. `SCP` can be set to `scp -O` for an ssh server without sftp.
+- Settings that belong to one machine (`HA`, `SCP` with a key file) go in `local.mk`, which the Makefile reads if it exists and git ignores. With `HA` set there, `make deploy-ha` needs no argument.
+- The folder on the Green has to be writable by the user that ssh logs in as. With the Advanced SSH & Web Terminal add-on a scripted connection stays the configured user and does not become root, so the folder is handed to that user once, from a root session: `mkdir -p /config/smartmeter && chown -R <user> /config/smartmeter`. Home Assistant runs the scripts as root, which can use the folder whoever owns it. Ownership is not recorded in the snapshot, so a restore may need the `chown` again.
+- First run against the Green on 2026-12-31: the five scripts and `VERSION` were copied, using `scp -O`.
 
 **The data files in `/config/smartmeter/` are the live copies** once the weekly refresh runs. They are put there once, from `utils/`, as a starting point. The copies in this repository's `utils/` then only serve the first `make push` of a device, and go stale otherwise.
 

@@ -4,3 +4,4 @@ SmartMeter.json
 smm.log*
 __pycache__/
 hist/
+local.mk

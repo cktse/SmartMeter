@@ -21,7 +21,10 @@ HA_SCRIPTS = utils/refresh.sh \
         utils/tepco_kenshinbi.py
 
 # how files are copied to the Home Assistant host; use "scp -O" if its ssh server has no sftp
-SCP = scp
+SCP ?= scp
+
+# settings for this machine (SCP, HA, ...), in a file that is not committed
+-include local.mk
 
 CFGS =  calendar.json \
         nencho_saiene.json\
@@ -69,11 +72,11 @@ baseline:
 pull:
 	mpremote cp -r :hist .
 
-# copy the refresh scripts to the Home Assistant host, e.g. make deploy-ha HA=user@homeassistant.local:/config/smartmeter
+# copy the refresh scripts to the Home Assistant host, e.g. make deploy-ha HA=user@homeassistant.local:config/smartmeter
 deploy-ha:
-	@test -n "$(HA)" || { echo "usage: make deploy-ha HA=user@host:/config/smartmeter"; exit 2; }
+	@test -n "$(HA)" || { echo "usage: make deploy-ha HA=user@host:config/smartmeter"; exit 2; }
 	@git ls-files --error-unmatch $(HA_SCRIPTS) > /dev/null
 	@git diff --quiet HEAD -- $(HA_SCRIPTS) || { echo "ERROR: pending git commit"; exit 1; }
 	@tmp=$$(mktemp -d) && git log -1 --format='Deployed from SmartMeter %H (%cs)' > $$tmp/VERSION \
-		&& $(SCP) $(HA_SCRIPTS) $$tmp/VERSION $(HA)/; rc=$$?; rm -rf $$tmp; exit $$rc
+		&& $(SCP) $(HA_SCRIPTS) $$tmp/VERSION $(HA); rc=$$?; rm -rf $$tmp; exit $$rc
 

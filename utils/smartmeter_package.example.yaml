@@ -2,12 +2,14 @@
 # See docs/spec-ota-config.md, section 10.
 #
 # Install on the Home Assistant host (the SmartMeter repository is the source of the scripts):
-#   1. Create /config/smartmeter/ on the host, then from the SmartMeter repository:
+#   1. Create /config/smartmeter/ on the host, owned by the user you ssh in as (here hassio), from a root session:
+#        mkdir -p /config/smartmeter && chown -R hassio /config/smartmeter
+#      then from the SmartMeter repository:
 #        make deploy-ha HA=hassio@homeassistant.local:/config/smartmeter
 #      This copies refresh.sh, samedata.py and the three scrapers, with a VERSION file naming the commit.
 #      Run it again whenever one of those scripts changes.
 #   2. Once only, copy the current data files there as the starting point:
-#        scp utils/tepco_b.json utils/nencho_saiene.json utils/calendar.json root@homeassistant.local:/config/smartmeter/
+#        scp utils/tepco_b.json utils/nencho_saiene.json utils/calendar.json hassio@homeassistant.local:/config/smartmeter/
 #      From then on the host refreshes them, and its copies are the live ones.
 #   3. Copy this file to /config/packages/smartmeter.yaml. Packages are enabled in configuration.yaml with:
 #        homeassistant:
