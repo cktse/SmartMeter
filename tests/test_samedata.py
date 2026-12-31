@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -99,11 +100,12 @@ class SameDataTest(unittest.TestCase):
         self.assertFalse(self.same(old, os.path.join(self.tmp, 'none.json')))
 
 
-@unittest.skipUnless(shutil.which('bash') and shutil.which('python'), 'refresh.sh needs bash and python')
+@unittest.skipUnless(shutil.which('bash'), 'refresh.sh needs a shell')
 class RefreshTest(unittest.TestCase):
     """refresh.sh with stand-ins for the three scrapers, which would otherwise fetch from the utility web sites."""
 
     STUB = ("import os, shutil, sys\n"
+            "open('ran_' + os.path.basename(sys.argv[0]), 'w').close()\n"
             "out = sys.argv[-1]\n"
             "scraped = 'scraped_' + out[len('new_'):]     # what this run of the scraper finds\n"
             "if not os.path.exists(scraped):\n"
@@ -126,8 +128,14 @@ class RefreshTest(unittest.TestCase):
         with open(os.path.join(self.dir, 'scraped_' + name), 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2, ensure_ascii=False, sort_keys=True)
 
-    def refresh(self):
-        return subprocess.run(['bash', 'refresh.sh'], cwd=self.dir, capture_output=True, text=True)
+    def refresh(self, *args, shell='bash', cwd=None, script='refresh.sh'):
+        # the interpreter is given, as on a machine where it is not called python3
+        return subprocess.run([shell, script] + list(args), cwd=cwd or self.dir, capture_output=True, text=True,
+                              env=dict(os.environ, PYTHON=sys.executable))
+
+    def ran(self):
+        """The scrapers that were started."""
+        return sorted(name[len('ran_'):] for name in os.listdir(self.dir) if name.startswith('ran_'))
 
     def read(self, name):
         with open(os.path.join(self.dir, name), 'rb') as f:
@@ -140,6 +148,12 @@ class RefreshTest(unittest.TestCase):
     def left_over(self):
         return sorted(name for name in os.listdir(self.dir) if name.startswith(('new_', 'old_')))
 
+    def new_fuel_adjustment(self):
+        data = restamped(os.path.join(DATA, 'nencho_saiene.json'))
+        data['2027-03'] = {'nencho': -7.5, 'saiene': 4.18}                  # next month's figure was published
+        self.scraped('nencho_saiene.json', data)
+        return data
+
     def test_no_new_data_leaves_every_file_untouched(self):
         result = self.refresh()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -148,9 +162,7 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(self.left_over(), [])
 
     def test_new_data_replaces_the_file_and_keeps_the_previous_one(self):
-        data = restamped(os.path.join(DATA, 'nencho_saiene.json'))
-        data['2027-03'] = {'nencho': -7.5, 'saiene': 4.18}                  # next month's figure was published
-        self.scraped('nencho_saiene.json', data)
+        data = self.new_fuel_adjustment()
         result = self.refresh()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.read('nencho_saiene.json').decode()), data)
@@ -173,6 +185,66 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.read('calendar.json').decode()),
                          restamped(os.path.join(DATA, 'calendar.json')))
+
+    # -- one file at a time, as Home Assistant calls it ------------------------
+
+    def test_without_a_name_every_scraper_runs(self):
+        self.refresh()
+        self.assertEqual(self.ran(), ['tepco_kenshinbi.py', 'tepco_scraper.py', 'tokyo_adj_scraper.py'])
+
+    def test_named_file_runs_only_its_scraper(self):
+        for name, scraper in (('tepco_b.json', 'tepco_scraper.py'), ('nencho_saiene.json', 'tokyo_adj_scraper.py'),
+                              ('calendar.json', 'tepco_kenshinbi.py')):
+            for marker in self.ran():
+                os.remove(os.path.join(self.dir, 'ran_' + marker))
+            result = self.refresh(name)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.ran(), [scraper], name)
+
+    def test_named_file_with_new_data(self):
+        data = self.new_fuel_adjustment()
+        self.scraped('calendar.json', {'collect_base': 2, 'collect_date': {'2030-01': 7}})     # must not be taken
+        result = self.refresh('nencho_saiene.json')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.read('nencho_saiene.json').decode()), data)
+        self.assertEqual(self.read('calendar.json'), self.original('calendar.json'))
+
+    def test_named_file_whose_scraper_fails(self):
+        # the exit status is that scraper's, and a failure of another scraper does not count
+        os.remove(os.path.join(self.dir, 'scraped_calendar.json'))
+        self.assertEqual(self.refresh('calendar.json').returncode, 1)
+        self.assertEqual(self.refresh('tepco_b.json').returncode, 0)
+
+    def test_unknown_name_runs_nothing(self):
+        result = self.refresh('SmartMeter.json')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('SmartMeter.json', result.stderr)
+        self.assertEqual(self.ran(), [])
+        for name in FILES:
+            self.assertEqual(self.read(name), self.original(name), name)
+
+    # -- where and how it is started -------------------------------------------
+
+    def test_started_from_another_directory(self):
+        # Home Assistant starts it from its own directory, with the full path of the script
+        data = self.new_fuel_adjustment()
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, elsewhere)
+        result = self.refresh(cwd=elsewhere, script=os.path.join(self.dir, 'refresh.sh'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.read('nencho_saiene.json').decode()), data)
+        self.assertEqual(os.listdir(elsewhere), [])                         # nothing written where it was started
+
+    def test_started_with_sh(self):
+        # Home Assistant runs it as `sh refresh.sh <name>`
+        data = self.new_fuel_adjustment()
+        result = self.refresh('nencho_saiene.json', shell='sh')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.read('nencho_saiene.json').decode()), data)
+
+    def test_interpreter_defaults_to_python3(self):
+        with open(os.path.join(self.dir, 'refresh.sh')) as f:
+            self.assertIn('${PYTHON:-python3}', f.read())
 
 
 if __name__ == '__main__':

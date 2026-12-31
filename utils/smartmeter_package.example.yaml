@@ -1,0 +1,58 @@
+# Home Assistant package: refresh the SmartMeter data files once a week and push them to the device over MQTT.
+# See docs/spec-ota-config.md, section 10.
+#
+# Install on the Home Assistant host (the SmartMeter repository is the source of the scripts):
+#   1. Create /config/smartmeter/ on the host, then from the SmartMeter repository:
+#        make deploy-ha HA=hassio@homeassistant.local:/config/smartmeter
+#      This copies refresh.sh, samedata.py and the three scrapers, with a VERSION file naming the commit.
+#      Run it again whenever one of those scripts changes.
+#   2. Once only, copy the current data files there as the starting point:
+#        scp utils/tepco_b.json utils/nencho_saiene.json utils/calendar.json root@homeassistant.local:/config/smartmeter/
+#      From then on the host refreshes them, and its copies are the live ones.
+#   3. Copy this file to /config/packages/smartmeter.yaml. Packages are enabled in configuration.yaml with:
+#        homeassistant:
+#          packages: !include_dir_named packages
+#   4. Restart Home Assistant.
+#
+# The topic prefix below must match mqtt.config_prefix in the device's SmartMeter.json (default echonet/config).
+# The file list must be the files the device uses: it ignores any other name.
+
+shell_command:
+  # one file per call: a shell command is stopped after 60 s, so each scraper gets its own
+  smartmeter_refresh: "sh /config/smartmeter/refresh.sh {{ name }}"
+  smartmeter_read: "cat /config/smartmeter/{{ name }}"
+
+automation:
+  - alias: SmartMeter config refresh
+    id: smartmeter_config_refresh
+    triggers:
+      - trigger: time
+        at: "04:30:00"
+    conditions:
+      - condition: time
+        weekday: [mon]
+    actions:
+      - repeat:
+          for_each: [tepco_b.json, nencho_saiene.json, calendar.json]
+          sequence:
+            - action: shell_command.smartmeter_refresh
+              data:
+                name: "{{ repeat.item }}"
+              response_variable: refresh
+            - if: "{{ refresh.returncode == 0 }}"
+              then:
+                # published whether or not the data changed: the device compares and rewrites nothing if it is the same
+                - action: shell_command.smartmeter_read
+                  data:
+                    name: "{{ repeat.item }}"
+                  response_variable: file
+                - action: mqtt.publish
+                  data:
+                    topic: "echonet/config/{{ repeat.item }}"
+                    payload: "{{ file.stdout }}"
+                    retain: true
+              else:
+                - action: persistent_notification.create
+                  data:
+                    title: SmartMeter refresh failed
+                    message: "{{ repeat.item }}: {{ refresh.stderr }}"

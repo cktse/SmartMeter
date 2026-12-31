@@ -230,23 +230,39 @@ Decided: the built-in `shell_command` integration runs the scrapers, and the `mq
 
 ### 10.1 Scripts
 
-The scrapers and `refresh.sh` are copied from `utils/` to `/config/smartmeter/` on the Green. They use the standard library only, so nothing is installed.
+The scripts run on the Green from `/config/smartmeter/`: `refresh.sh`, `samedata.py` and the three scrapers. They use the standard library only, so nothing is installed.
 
-`refresh.sh` changes in four ways:
+**This repository is the source of the scripts, and the Green holds a deployed copy.** The tests are here, so a fix is made here and then deployed:
+
+```
+make deploy-ha HA=root@homeassistant.local:/config/smartmeter
+```
+
+- It copies the five scripts over ssh, and nothing else. It never copies the JSON data, so it cannot overwrite what the Green has refreshed.
+- It writes a `VERSION` file beside them naming the commit they come from, and refuses to run while any of the five has uncommitted changes, so that the stamp is true.
+- The destination has no default. `SCP` can be set to `scp -O` for an ssh server without sftp.
+
+**The data files in `/config/smartmeter/` are the live copies** once the weekly refresh runs. They are put there once, from `utils/`, as a starting point. The copies in this repository's `utils/` then only serve the first `make push` of a device, and go stale otherwise.
+
+**Everything under `/config` is recorded by the Home Assistant configuration repository** (`hass-config-tokyo`), which is a snapshot committed by hand from the Green from time to time. So the deployed scripts, the package file and the data are versioned there without any further step, though only as often as a snapshot is taken. A script changed directly on the Green shows up in the next snapshot's diff and has to be brought back here.
+
+Routes considered on 2026-12-30 and not taken: committing the scripts through a local clone of `hass-config-tokyo`, which would make that repository two-way and lead to merges on the Green, where the tree usually holds uncommitted changes from the GUI. And a checkout of this repository inside `/config`, which gives one copy of the code and an exact version, but needs a data directory argument for `refresh.sh` and a nested repository, to save copying a file about once a year. The checkout remains the fallback if the Green ever runs much more from this repository.
+
+`refresh.sh` changed in four ways (increments 5a and 5b):
 
 ```
 refresh.sh            # as today: refresh all three files
 refresh.sh <name>     # refresh only that file, for example: refresh.sh calendar.json
 ```
 
-- **An optional file name.** With a name it runs only the scraper that produces that file and exits with that scraper's result. The existing rule is unchanged: the previous file is rotated out only when the scraper exits cleanly. One file per call matters on the Green because `shell_command` kills a process after 60 s with no way to extend it. Each scraper gets its own 60 s, and one failing scraper does not block the others.
+- **An optional file name.** With a name it runs only the scraper that produces that file and exits with that scraper's result. A name it does not know is an error, and nothing runs. The existing rule is unchanged: the previous file is rotated out only when the scraper exits cleanly. One file per call matters on the Green because `shell_command` kills a process after 60 s with no way to extend it. Each scraper gets its own 60 s, and one failing scraper does not block the others.
 - **It changes to its own directory first.** The script uses relative paths and is run today from `utils/` by the Makefile. Started by Home Assistant it would run from Home Assistant's directory and find nothing.
-- **The interpreter is `${PYTHON:-python3}`.** The script calls `python` today, which may not exist in the container.
+- **The interpreter is `${PYTHON:-python3}`.** The script called `python` before, which may not exist in the container. It can be set from the environment.
 - **A refresh that brings no new data keeps the old file.** `tepco_scraper.py` and `tokyo_adj_scraper.py` stamp `last_updated` with the current time on every run, so their output always differs from the file before, and the device would rewrite both files every week and report `ok` where nothing had changed. Seen on 2026-12-30, when a re-run of the script produced a `nencho_saiene.json` that differed only in its timestamp. The comparison is made once, at the end, on the data and not on the text: load the old and the new file as JSON, remove every `last_updated` entry, and compare what is left. If the two are equal the old file stays as it is, byte for byte, and the new one is discarded. If they differ the files are rotated as today. A small script, `utils/samedata.py OLD NEW`, does the comparison and exits with 0 when the data is the same. It covers all three files in one place, so the scrapers do not each need their own rule. The rule inside `tepco_kenshinbi.py`, which writes the existing text back when its merge finds nothing new, is removed as part of the same change, together with the test that covers it. That scraper then stamps every run like the other two, and one comparison decides for all of them.
 
 ### 10.2 Home Assistant configuration
 
-The repository carries this as an example package file, `utils/smartmeter_package.example.yaml`, to be placed in `/config/packages/`:
+The repository carries this as an example package file, `utils/smartmeter_package.example.yaml`, to be placed in `/config/packages/`. Its header lists the install steps. It has not been loaded by a Home Assistant yet:
 
 ```yaml
 shell_command:
@@ -293,7 +309,7 @@ automation:
 ### 10.3 To verify on the Green before building on this
 
 1. **`python3` is on the path inside the `homeassistant` container.** The documentation only says that the available tools are those in the container image. A `shell_command` running `which python3` settles it.
-2. **`refresh.sh` runs under the container's shell.** It is written for bash and uses `diff -c` to show what changed. The diff is informational and its failure does not stop the script, but the option may not exist there.
+2. **`refresh.sh` runs under the container's shell.** It passes when run with `sh` on the development machine, which is not the same shell. It uses `diff -c` to show what changed. The diff is informational and its failure does not stop the script, but the option may not exist there.
 3. **JSON passes through the payload template unchanged.** The documentation says the payload must be a string and does not say what happens when a template renders text that looks like a dict. Publish one file and compare it with the device status `crc32`. If the text is altered, the fallback is the `file.read_file` action followed by `to_json`, which needs the directory in `allowlist_external_dirs`.
 4. **Each scraper finishes well inside 60 s** when run from the Green.
 
@@ -313,7 +329,7 @@ Each step is pushed and observed before the next one starts, and each starts on 
 | 4a | `apply()` and `CalcCharge.invalidate()`, not yet used | `configsync.py`, `chargedb.py`, `tests/` | `make test` | Done 2026-12-29 |
 | 4b | `ConfigSync` with a rule table, the two actions, and the scaffolding in the app: charge call before the loop, subscribe, `check_msg()` and `step()` in the loop | `configsync.py`, `chargedb.py`, `apps/SMM.py`, `Makefile`, `tests/` | A file published to the broker is applied and shown in the status | Done 2026-12-30 and confirmed on the device the same day with files published by `mosquitto_pub`: an identical calendar and identical tariff files gave `unchanged`, garbage gave `rejected: not JSON`, an empty message gave `rejected: empty`, a name without a rule was dropped silently, and a changed `nencho_saiene.json` gave `ok`. For that one the log shows the trial calculation on `/flash/nencho_saiene.json.new`, and the files read again at the next 60 s block, ten seconds later. Monitoring ran every scheduled cycle throughout. Still to see: a changed calendar, and the replay of all files at a restart |
 | 5a | Same-data comparison: `samedata.py`, `refresh.sh` keeps the old file when the data is the same, the calendar scraper's own rule removed | `utils/samedata.py`, `utils/refresh.sh`, `utils/tepco_kenshinbi.py`, `tests/` | A re-run of `make refresh` with no new data leaves all three files untouched | Code and tests done 2026-12-30. A real `make refresh` with no new data is still to be run |
-| 5b | Green: the other `refresh.sh` changes, package file, the checks in 10.3 | `utils/refresh.sh`, `utils/smartmeter_package.example.yaml` | Weekly refresh with no manual step | To do |
+| 5b | Green: the other `refresh.sh` changes, package file, `make deploy-ha`, the checks in 10.3 | `utils/refresh.sh`, `utils/smartmeter_package.example.yaml`, `Makefile`, `tests/` | Weekly refresh with no manual step | Script changes, package file and deploy target done 2026-12-30. Nothing has run on the Green yet: the install and the four checks in 10.3 are still to do |
 
 Increment 2 fixes a defect that exists today and does not depend on MQTT. Without it a device that is not restarted keeps the rates of the month in which it started.
 
@@ -346,6 +362,8 @@ The app's scaffolding (subscribe, `check_msg()`, the status publish) is not cove
 
 Done with increment 5a, in `tests/test_samedata.py`. `samedata.py`: the same data with a different timestamp is the same, for all three files, whether the timestamp sits at the top or under `default`, and whatever the layout of the text. Not the same: a changed value, an added month, a removed month, a changed rate table, a file that is not JSON, a missing file. `refresh.sh` is run with stand-ins for the three scrapers, which would otherwise fetch from the utility web sites: with no new data every file is left byte for byte as it was, with new data the file is replaced and the previous one kept as `old_`, a failed scraper keeps the file, and a first run without a current file works. The calendar scraper's test for an identical file on unchanged data is replaced by one that expects a new timestamp and the same data.
 
+Done with increment 5b, also in `tests/test_samedata.py`: without a name every scraper runs, with a name only that file's scraper runs and only that file changes, the exit status is that scraper's, an unknown name runs nothing, the script works when started from another directory and when run with `sh`, and the interpreter defaults to `python3`. The package file has no automated test.
+
 On device, by hand, with the broker tools on the development machine:
 
 ```
@@ -368,7 +386,7 @@ Publish a file as it is on the device and expect `unchanged`. Publish a changed 
 - **The data files grow without limit.** The scraper merges new months and never drops old ones. `nencho_saiene.json` holds every month since 2024-06 and is about 2 KB, against a limit of 8 KB.
 - **The loop glue in `apps/SMM.py` is not covered by automated tests**, because the app is a single script under `if __name__ == '__main__'`.
 - **The Home Assistant package is not covered by automated tests,** and `refresh.sh` only for its rotation rule, with stand-in scrapers. The checks in 10.3 are manual.
-- **The scripts on the Green are a deployed copy of `utils/`.** Nothing keeps `/config/smartmeter/` in step with the repository.
+- **The scripts on the Green are a deployed copy of `utils/`.** They are in step only after `make deploy-ha`. The `VERSION` file there says which commit is deployed.
 - **The 60 s limit on `shell_command` is fixed.**
 - **The reading day logic stays in the radio driver**, and `charge.py` keeps four near-identical wrappers selected by `eval()`. Both are kept on purpose under the constraint in section 2.
 - **The reading day list does not carry its year.** The driver receives 13 reading days indexed by month and indexes them by today's month, so the list is only right for the year it was built for. Correctness depends on the app rebuilding it when the year changes. That holds today because the year check sits directly in front of its use in the 60 s block. Any new caller must run the same check first. Index 0 (December of the year before) is a convention that covers one month back and nothing more.
@@ -388,8 +406,8 @@ Publish a file as it is on the device and expect `unchanged`. Publish a changed 
 | Plan table in `charge.py` | Would replace the four wrappers and the `eval()`, and give the app the file list without reaching into the module |
 | Reading day logic in its own module | Would take calendar knowledge out of `BP35A1.py`. `days_after_collect()`, `last_collect_day()`, `load_collect_date()` and `billing_month()` would live together, imported by both the driver and the app. Today the app imports `last_collect_day` from the radio driver's module for `billing_month()`, which reads oddly. Two alternatives were considered on 2026-12-29 and rejected: moving `billing_month()` into the driver (a billing concern in the driver, and the import stays), and deriving it from the reading day that `monthly_power()` returns (increment 4 needs the billing month before the first meter request, so the import would come back). The move is also the point at which to look reading days up by `YYYY-MM` directly, which removes the year coupling above |
 | `refresh.sh` options | Tariff plan and district code are hardcoded at the top of the script |
-| Deploying scripts to the Green | Options reviewed: manual copy, or a git checkout on the Green updated deliberately |
-| Generated data in git | Options reviewed: keep committing by hand, push from the Green with a deploy key, or stop committing and keep curated copies under `tests/data/` |
+| Deploying scripts to the Green | Decided 2026-12-30: `make deploy-ha` over ssh (section 10.1) |
+| Generated data in git | Partly settled 2026-12-30: the Green's copies in `/config/smartmeter/` are the live ones and are recorded by the Home Assistant configuration repository. Whether to keep committing refreshed copies under `utils/` here is still open |
 | Staging copies | The Makefile copies data files from `utils/` to the repository root before `make push` |
 | `main.py` | A copy of `apps/SMM.py` made by the Makefile |
 | `mqtt.py` | Logs with bare `print()`, and its test block has broker credentials in a tracked file |
@@ -415,6 +433,7 @@ Decided:
 - **Transport:** retained MQTT topics, kept after review on 2026-12-29.
 - **Apply:** verify the candidate, then replace. No backup copy and no rollback.
 - **Billing month:** the month of the upcoming reading day.
+- **Scripts on the Green:** a copy deployed over ssh from this repository, which is the source.
 - **Accepted files:** the exact names in use.
 
 ## 16. Changes by file
@@ -424,13 +443,14 @@ Decided:
 | `tests/` | Section 12 | Increments 1 and 3 done |
 | `utils/tepco_kenshinbi.py` | Rolling `calendar.json` output and merge | Done |
 | `Makefile`, `README.md` | `make test`, `make baseline`, `calendar.json` in the file list, calendar and refresh sections | Done |
+| `Makefile` | `make deploy-ha`: copy the refresh scripts and a `VERSION` file to the Home Assistant host | Done (5b), not yet run against the Green |
 | `apps/SMM.py` | `load_collect_date()` and the year check | Done |
 | `apps/SMM.py` | `billing_month()`, passed to the charge function | Done |
 | `configsync.py` (new) | `ConfigSync`: receive, step, apply, driven by a rule table | Done (4a, 4b) |
 | `chargedb.py` | Add `invalidate()` and `accept()` | Done (4a, 4b) |
 | `apps/SMM.py`, `Makefile` | One charge call before the loop, `accept_calendar()`, the rule table and `ConfigSync` built in a guarded block, subscribe in `publish_MQTT()`, `check_msg()`, `step()` and status publish in the loop. `configsync.py` pushed to the device | Done (4b), not yet on the device |
-| `utils/refresh.sh` | Optional file name, change to its own directory, `${PYTHON:-python3}`, keep the old file when the data is the same | Increment 5 |
+| `utils/refresh.sh` | Optional file name, change to its own directory, `${PYTHON:-python3}`, keep the old file when the data is the same | Done (5a, 5b) |
 | `utils/samedata.py` (new) | Compare two JSON files with every `last_updated` entry removed | Done (5a) |
 | `utils/tepco_kenshinbi.py` | Remove its own rule for writing the existing file back when nothing is new | Done (5a) |
-| `utils/smartmeter_package.example.yaml` (new) | Shell commands and automation for the Green | Increment 5 |
+| `utils/smartmeter_package.example.yaml` (new) | Shell commands and automation for the Green | Written (5b), not yet tried on the Green |
 | `BP35A1.py`, `charge.py`, `mqtt.py` | No change from this spec | |

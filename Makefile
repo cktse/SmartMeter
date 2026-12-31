@@ -13,6 +13,16 @@ APPS =  apps/SMM.py
 
 MAIN =  main.py
 
+# scripts the Home Assistant host runs to refresh the data files (docs/spec-ota-config.md, section 10)
+HA_SCRIPTS = utils/refresh.sh \
+        utils/samedata.py \
+        utils/tepco_scraper.py \
+        utils/tokyo_adj_scraper.py \
+        utils/tepco_kenshinbi.py
+
+# how files are copied to the Home Assistant host; use "scp -O" if its ssh server has no sftp
+SCP = scp
+
 CFGS =  calendar.json \
         nencho_saiene.json\
         SmartMeter.json \
@@ -39,10 +49,6 @@ push:
 	mpremote cp $(APPS) :apps
 	mpremote cp $(MAIN) :
 
-# copy the history cache's month files from the device into ./hist (stops the app, like push)
-pull:
-	mpremote cp -r :hist .
-
 # run against local apps/SMM.py
 run:
 	mpremote run apps/SMM.py
@@ -58,3 +64,16 @@ test:
 # regenerate the test baselines; review the diff before committing
 baseline:
 	python3 -B tests/run.py --update
+
+# copy the history cache's month files from the device into ./hist (stops the app, like push)
+pull:
+	mpremote cp -r :hist .
+
+# copy the refresh scripts to the Home Assistant host, e.g. make deploy-ha HA=user@homeassistant.local:/config/smartmeter
+deploy-ha:
+	@test -n "$(HA)" || { echo "usage: make deploy-ha HA=user@host:/config/smartmeter"; exit 2; }
+	@git ls-files --error-unmatch $(HA_SCRIPTS) > /dev/null
+	@git diff --quiet HEAD -- $(HA_SCRIPTS) || { echo "ERROR: pending git commit"; exit 1; }
+	@tmp=$$(mktemp -d) && git log -1 --format='Deployed from SmartMeter %H (%cs)' > $$tmp/VERSION \
+		&& $(SCP) $(HA_SCRIPTS) $$tmp/VERSION $(HA)/; rc=$$?; rm -rf $$tmp; exit $$rc
+
