@@ -209,6 +209,10 @@ def accept_calendar(name, path):
             raise ValueError('bad reading day %s: %s' % (key, day))
     collect_year = None                             # no year matches: the 60 s block rebuilds the list
 
+def utc_now():
+    """The time now as Home Assistant reads a timestamp ISO 8601 in UTC."""
+    return '%04d-%02d-%02dT%02d:%02d:%02d+00:00' % utime.gmtime()[:6]
+
 def billing_month(collect_date):
     """(year, month) whose rates apply to the usage being counted: the month of the upcoming reading day."""
     (year, month, _) = last_collect_day(collect_date)
@@ -533,7 +537,8 @@ if __name__ == '__main__':
                         publish_MQTT({
                             "power":power_kw,
                             "current_r":amperage_r,
-                            "current_t":amperage_t
+                            "current_t":amperage_t,
+                            "last_update":utc_now()
                         })
                     retries = 0
                 except Exception as e:
@@ -557,7 +562,8 @@ if __name__ == '__main__':
                         publish_MQTT({
                             "monthly_energy":power_kwh,
                             "monthly_charge":amount,
-                            "cumulative_energy":cumulative_kwh
+                            "cumulative_energy":cumulative_kwh,
+                            "billing_start":collect[:10]
                         })
                     retries = 0
                 except Exception as e:

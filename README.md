@@ -14,17 +14,21 @@ While a number of similar projects had existed for some time, I ended up chosing
 - [M5StickC-PLUS2](https://docs.m5stack.com/zh_CN/core/M5StickC%20PLUS2) is a slick ESP32 device with its own color LCD screen to show real-time data at a glance
 - Simple and lightweight code base with minimal dependencies as a starting point, for example this very nice [project](https://github.com/yonmas/SMM3-SmartMeterMonitor_v3?tab=readme-ov-file) supports relaying data to another child device for visualization which I won't need as I plan to integrate with Home Assistant. I also prefer not to introduce internet dependency by using Google Sheet to store configuration details.
 
-## New Features Added
+## What's new in 2.0
+
+- **Config push** -- refreshed tariff and calendar files are pushed to the device over MQTT and applied without a restart or a USB cable. Home Assistant can refresh and publish them weekly (see [Config push](#config-push))
+- **History cache** -- the meter's 30-minute readings are read once per day and kept on flash, so the meter is no longer asked for the same day every minute (see [History cache](#history-cache))
+- **Charges follow the billing month** -- the estimate uses the rates of the month in which the bill will be read, and changes month on the reading day without a restart
+- **More efficient and robust meter access** -- power and both phase currents in one request, an undelivered request is given up at once instead of after 60 seconds, and the Wi-SUN module's flash is no longer written on every start
+- **New sensors** -- `Last Update` and `Billing Period Start`
+- **Automated tests** that run with no device attached, a log analyser, and a decoder for the history files (see [Testing](#testing))
+
+## Earlier changes to the original project
 
 - Support the newer device M5StickC-PLUS2 and Wi-SUN HAT rev0.2 (see Hardware below)
 - Migrate to the latest UIFlow 2.0 firmware (V2.5) based on Micropython v1.27.0 -- major API changes with the unified M5 library replacing the legacy M5Stack library
 - Run as an energy sensor to publish real-time usage data into Home Assistant over MQTT
 - Improve accuracy of Tepco charge calculator -- support the [meter reading day (検針日)](https://www.tepco.co.jp/pg/consignment/liberalization/kyoukyusya/change/retail/calendar.html) calendar including utility scripts to scrap data off the TEPCO web site
-- Keep the meter's 30-minute readings on the device: a history cache reads each past day once and stores it on flash, so the meter is no longer asked for the same day every minute (see [History cache](#history-cache))
-- Recover faster from radio errors: when the Wi-SUN module reports that a request was not delivered, the driver gives up at once and retries on the next cycle, where it used to wait 60 seconds for a reply that could not come
-- Read instantaneous power and both phase currents in one request, which halves the real-time traffic to the meter
-- Stop wearing out the Wi-SUN module's flash: the display mode is written only if it is wrong, not on every start
-- Automated tests that run on a development machine with no device attached, plus a log analyser for console captures (see [Testing](#testing))
 
 ## Route B Service
 
@@ -59,7 +63,7 @@ cd SmartMeter
 
 ### Dependencies
 
-Everything needed at runtime is either bundled with the UIFlow 2.0 firmware (`M5`, `umqtt.simple`, `network`, `machine`) or included in this repository (`BP35A1.py`, `history.py`, `mqtt.py`, `charge.py`, `chargedb.py`, `ntptime.py`, `logging.py`). No `pip install` etc. to keep dependencies to a minimal. No external cloud services so all of your data stay local by default (unless you opt into Ambient -- see below).
+Everything needed at runtime is either bundled with the UIFlow 2.0 firmware (`M5`, `umqtt.simple`, `network`, `machine`) or included in this repository (`BP35A1.py`, `history.py`, `configsync.py`, `mqtt.py`, `charge.py`, `chargedb.py`, `ntptime.py`, `logging.py`). No `pip install` etc. to keep dependencies to a minimal. No external cloud services so all of your data stay local by default (unless you opt into Ambient -- see below).
 
 - `ntptime.py` here is the standard Micropython module with the NTP host defaulted to `jp.pool.ntp.org` -- TODO: revert to the firmware version to reduce clutter
 - `logging.py` is a simple fork of the micropython-lib logging module -- TODO: enable datetime logging; explore [micropython-ulogging](https://github.com/iabdalkader/micropython-ulogging)
@@ -99,6 +103,7 @@ The `mqtt` block:
 | user             | MQTT username                                         | "XXXXXX"             |
 | password         | MQTT password                                         | "XXXXXXXXXXXXXXXXXXXX" |
 | discovery_prefix | Home Assistant discovery prefix, defaults to "homeassistant" | "homeassistant" |
+| config_prefix    | Topic prefix for pushed data files, defaults to "echonet/config" | "echonet/config" |
 
 Both `mqtt` and `ambient` are optional -- drop the whole block and that publisher is simply not started, leaving the device as a standalone LCD display. If a block is present, all of its keys must be present for the device to start up.
 
@@ -119,10 +124,13 @@ The meter identifies itself over ECHONET Lite with its manufacturer code (メー
 | Cumulative Energy (Reverse)        | kWh  | energy       | total_increasing | Cumulative energy, reverse direction (逆方向, EB) |
 | Monthly Energy                     | kWh  | energy       | total            | EA minus the reading at the last meter reading day |
 | Monthly Charge                     | JPY  | monetary     | total            | calculated, see charge calculation below        |
+| Billing Period Start               |      | date         |                  | The last meter reading day                      |
+| Last Update                        |      | timestamp    |                  | Time of the last successful meter reading       |
 
 - R phase and T phase currents are published separately rather than summed, as single-phase three-wire (単相3線式) service splits the load across two live wires -- let Home Assistant template them if you want a single number. The on-device LCD still shows the sum for a quick glance vs. contracted amperes
 - `Cumulative Energy` is the meter's own lifetime total, which is what you want to feed into the Home Assistant Energy Dashboard as a `total_increasing` source. `Monthly Energy` is derived on device from the meter reading day (検針日) and resets every billing period, so it is `total` rather than `total_increasing`
 - `Cumulative Energy (Reverse)` (EB, e.g. export from solar) is declared but not populated yet -- see [Open questions / features planned](#open-questions--features-planned)
+- `Last Update` only advances when a reading succeeds, so it shows how fresh the data is. A value that stops moving means the meter link or the device is down
 
 Topics used:
 
@@ -150,7 +158,7 @@ Presets provided in `charge.py`: `tepco` (TEPCO 従量電灯B), `tokyo_gas_1` (T
 - Fuel cost adjustment (燃料費調整額, `nencho`) -- per kWh, changes monthly and is frequently negative
 - Renewable energy levy (再生可能エネルギー発電促進賦課金, `saiene`) -- per kWh, changes annually in May
 
-Because the fuel and renewable adjustments are dated, the JSON db is keyed by `YYYY-MM` with an optional `default` block; the entry for the month being billed is merged over the default. This is what makes the estimate track reality across a rate change instead of drifting. Note that there may be special discount given on top which are not modeled -- the goal is a number that trends correctly, not an exact invoice.
+Because the fuel and renewable adjustments are dated, the JSON db is keyed by `YYYY-MM` with an optional `default` block; the entry for the month being billed is merged over the default. The month being billed is the month of the upcoming meter reading day: usage counted from 3 December to 4 January is the January bill and takes January's rates. This is what makes the estimate track reality across a rate change instead of drifting. Note that there may be special discount given on top which are not modeled -- the goal is a number that trends correctly, not an exact invoice.
 
 To add your own plan, drop a JSON file next to the others following the same `basic` / `tiers` shape (potentially a new web scraper in `utils/`) and add a three-line wrapper to `charge.py`.
 
@@ -181,6 +189,7 @@ Rates and the calendar both go stale -- the fuel cost adjustment monthly, the re
 ```bash
 make refresh          # runs utils/refresh.sh: scrapes all three, keeps the previous copy as old_*.json
 make                  # copies the refreshed json from utils/ into the staging root
+utils/refresh.sh calendar.json   # refresh one file only
 ```
 
 `refresh.sh` is deliberately conservative: each JSON is only rotated out when the scraper that produced its replacement exited cleanly, so a web site redesign leaves you with stale-but-valid data rather than an empty file. A file is also left untouched when the scraper brought nothing new (same data, only a newer timestamp). It also prints a `diff -u` of what changed, which is worth eyeballing before pushing anything to the device. Edit the top of the script to match your own plan and district code (`COLLECT_BASE`).
@@ -192,6 +201,28 @@ python tepco_scraper.py tepco_b --nodate tepco_b.json   # rate table (--nodate: 
 python tokyo_adj_scraper.py nencho_saiene.json new.json # fuel / renewable adjustments, merged into existing db
 python tepco_kenshinbi.py 2 calendar.json new.json      # meter reading day calendar for district code 2, merged into existing calendar
 ```
+
+#### Config push
+
+The device subscribes to `echonet/config/+` and accepts a new version of any data file it is using: the calendar and the tariff files of your plan. Publish a file, retained, to the topic named after it:
+
+```bash
+mosquitto_pub -h <broker> -u <user> -P <pass> -t echonet/config/calendar.json -r -f utils/calendar.json
+```
+
+- A file is checked before it replaces anything: a tariff file by a trial charge calculation, a calendar by its structure. A file that fails stays out, and the one in use is untouched
+- An identical file costs nothing, so publishing the same content again is harmless
+- The result for each file (`ok`, `unchanged` or `rejected: <why>`) is published, retained, to `echonet/smartmeter_<mfr>_<serial>/config/status`
+- The broker's copy wins: the device takes whatever is retained there at every connect, so once you publish a file, change it by publishing and not by `make push`
+- `SmartMeter.json` is never accepted
+
+To have Home Assistant refresh and publish the files every week, copy the scripts over and load the package:
+
+```bash
+make deploy-ha HA=<user>@homeassistant.local:<config>/smartmeter
+```
+
+`utils/smartmeter_package.example.yaml` is the package, and its header has the install steps. Settings for your own machine (`HA`, an `scp` key) go in a `local.mk` beside the Makefile, which git ignores. Design notes are in `docs/spec-ota-config.md`.
 
 #### Ambient (optional)
 
@@ -220,6 +251,7 @@ make                  # copy json files from utils/ into staging
 make connect          # serial REPL (^C to break out of boot, ^] to exit mpremote)
 make push             # copy config + modules + app from staging to the device
 make pull             # copy the history cache from the device into ./hist
+make deploy-ha        # copy the refresh scripts to the Home Assistant host
 make run              # run apps/SMM.py from staging, without installing
 ```
 
@@ -235,6 +267,7 @@ What ends up where:
 
 - BP35A1.py
 - history.py
+- configsync.py
 - mqtt.py
 - charge.py
 - chargedb.py
@@ -281,18 +314,21 @@ Useful things to look for on the console:
 - `Discovery:` lines -- one per entity announced to Home Assistant
 - `collect_date:` -- the meter reading day list in use, i.e. whether the calendar file was found
 - `History cache:` -- how many of the last 45 days are stored, and how many are still missing
+- `Config [...]` -- the result of each data file pushed over MQTT
 
 On the broker side, `mosquitto_sub -h <broker> -u <user> -P <pass> -t 'echonet/#' -v` is the quickest way to confirm state is flowing independently of Home Assistant.
 
 ## Open questions / features planned
 
-- **JSON config refresh/date rollover** -- the plan is to push refreshed JSON files to the device over MQTT from Home Assistant, see `docs/spec-ota-config.md`. Not built yet
 - **Reverse direction (逆方向, EB) cumulative energy** -- the `Cumulative Energy (Reverse)` entity is declared in `mqtt.py` but never published. `BP35A1.monthly_power()` only reads EA; EB needs to be read and, more interestingly, factored into the monthly total for a household with solar. No solar here to test against
 - **Surviving a Wi-Fi outage** -- `checkWiFi()` bounces the interface and gives up gracefully, and the periodic watchdog timer is currently commented out because a reboot mid-session costs a slow Route B re-join. Meter polling and the LCD should keep working indefinitely without a network; this has not been properly soak tested
 - **Manufacturer code lookup** -- `MANUFACTURERS` in `mqtt.py` only maps a handful of codes (the full list is defined by the ECHONET consortium and is too big to carry on device). Unknown codes fall back to the raw hex, which works but reads badly in Home Assistant. Send a PR if your meter's maker is missing
 - **Logging in `mqtt.py`** -- still uses bare `print()` rather than the logger, so MQTT chatter cannot be filtered by log level
 - **Hourly usage** -- the 30-minute history is now stored on the device, but `CalcCharge.calc_charge()` still takes a single total. Time-of-use plans need the charge calculation to use it
-- **History export** -- publish the month files over MQTT, so they can be pulled without stopping the device
+- **History export over MQTT** -- publishing the month files so they can be pulled without stopping the device. Designed, on hold
+- **Device logs in Home Assistant** -- the log is only visible over USB. Publishing warnings and errors to an MQTT topic is the likely route
+- **Billing period end** -- only the start is published. The end needs the next reading day, which in December is in the following year's calendar
+- **Start-up needs NTP** -- the device will not start while it cannot reach the time server, although the board has a real-time clock
 - **Polling loop timing** -- a block only runs if the loop happens to check the clock on the exact second, so a slow request can make it skip a cycle
 - **BP35C1-J11 support** -- the driver is written against BP35A1's SK command set. The newer module is close but not identical, and is untested here
 

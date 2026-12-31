@@ -56,6 +56,16 @@ class BRouteMQTTClient:
             "unit": "JPY",
             "state_class": "total"
         },
+        {
+            "id": "billing_start",
+            "name": "Billing Period Start",
+            "device_class": "date"
+        },
+        {
+            "id": "last_update",
+            "name": "Last Update",
+            "device_class": "timestamp"
+        },
     ]
 
     # TODO: defined by ECHONET consortium; include only common ones to save memory
@@ -128,11 +138,14 @@ class BRouteMQTTClient:
                 "name": sensor["name"],
                 "unique_id": self.device_id + "_" + sensor["id"],
                 "state_topic": self._state_topic(sensor["id"]),
-                "unit_of_measurement": sensor["unit"],
-                "state_class": sensor["state_class"],
                 "device": self.device,
                 "device_class": sensor["device_class"]
             }
+            # a date or a timestamp has neither a unit nor a state class
+            if "unit" in sensor:
+                payload["unit_of_measurement"] = sensor["unit"]
+            if "state_class" in sensor:
+                payload["state_class"] = sensor["state_class"]
 
             print('publish_discovery:', ujson.dumps(payload))  # TODO: use logging
             self.mqtt.publish(
